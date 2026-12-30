@@ -1,0 +1,35 @@
+pub mod accel;
+pub mod arm7;
+mod arm9;
+mod backup;
+mod bios;
+mod card;
+mod cartridge;
+pub mod cheat;
+pub mod console;
+mod dispatch;
+mod dma;
+mod drawing;
+pub mod fb;
+pub mod frame;
+#[cfg(feature = "gl")]
+mod glcontext;
+mod gx;
+#[cfg(feature = "gl")]
+mod hard;
+pub mod layout;
+mod machine;
+mod math;
+pub mod pace;
+mod ppu;
+mod raster;
+pub mod rewind;
+pub mod romzip;
+mod rtc;
+pub mod sound;
+mod spi;
+pub mod state;
+mod timer;
+pub mod ui;
+pub mod video;
+mod vram;

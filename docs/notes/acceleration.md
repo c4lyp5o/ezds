@@ -1,0 +1,67 @@
+# 3D on the graphics chip
+
+"Acceleration" (F4, `--accelerate 2` or `4` without a window) draws 3D 2 or 4
+times finer each way with OpenGL. `accel.rs` is what the rest of ezds sees,
+`hard.rs` the drawing, and `glcontext.rs`, from ezps, a context without a window.
+
+## What it may not change
+
+What a program can read back always comes from `raster.rs`. A frame with a
+display capture is drawn by both. In other frames the console's own picture is
+made from the finer one, to save the software's work. So a save state can differ
+in one place only, the picture it stores. Checked in New Super Mario Bros., Mario
+Kart DS, Super Mario 64 DS and Phantom Hourglass.
+
+## How it works
+
+- Corners have a second position in sixteenths of a pixel (`Corner::fine`). It is
+  not in save states: the first frame after loading one has the coarse positions.
+- Shaders read textures and palettes straight from a copy of video memory, so
+  nothing is decoded or cached. Only the rows that changed are sent.
+- The stencil has the polygon number, a bit for translucent surfaces and one for
+  shadows.
+- `ppu.rs` mixes the finer 3D with the 2D layers, dot by dot where it has to.
+- Games with 3D on both screens draw them in turns and show a capture of the one
+  that waits. Mario Kart DS and Phantom Hourglass do. `Kept` has the finer dots
+  of a capture by their place in video memory, so both screens stay fine. They are
+  dropped when the program writes something else there.
+
+## How it differs from the software
+
+- Several translucent surfaces over an empty pixel are mixed by weight. The
+  console takes the first one whole. There is no stencil bit left for this.
+- Outlines are found before translucent polygons are drawn.
+- "Equal depth" also takes what is nearer.
+- A capture that is narrow or mixed with an older picture, and a 3D layer with a
+  mosaic, stay coarse.
+
+A test in `hard.rs` draws made-up scenes both ways: every texture format, blending,
+toon, highlight, shadows, outlines, fog and the rear picture. Under one in a thousand
+pixels differed, on Mesa and on an Intel UHD 630. It passes without testing anything where
+there is no OpenGL, and prints "skipped" then (`-- --nocapture`).
+
+## Speed
+
+Milliseconds a frame on media-server (i7-9700, Intel UHD 630):
+
+| Scene | off | 2x | 4x |
+|---|---|---|---|
+| New Super Mario Bros. | 3.9-4.2 | 6.0 | 9.6 |
+| Mario Kart DS | 6.8 | 6.0-8.0 | 16.5-19.8 |
+| Super Mario 64 DS title | 6.4 | 6.5 | 12.6 |
+
+A frame lasts 16.7. Mario Kart DS at 4x spends about 6 ms on the chip, 3.5 on
+copying the picture back and 5.6 on mixing it with 2D. All three are on the drawing
+thread, one after the other. Mixing on several threads is the next thing to try.
+
+The software path became faster in passing: `Mixer::nearest` finds the two nearest
+layers for a whole line at once. Advance Wars went from 5.4 to 4.8 ms and FFTA2
+from 4.3 to 3.8 on the desktop used for the [speed notes](speed.md).
+
+## Testing
+
+An SSH session on Windows gets no graphics driver, only OpenGL 1.1. Run the test
+as a scheduled task of the user who is logged in. On Linux without EGL, unpack the
+packages `libegl1`, `libegl-mesa0`, `libglvnd0` and `libgbm1` anywhere, and set
+`LD_LIBRARY_PATH` and `__EGL_VENDOR_LIBRARY_DIRS` to them: Mesa then draws on the
+processor.

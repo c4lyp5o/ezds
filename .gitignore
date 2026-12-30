@@ -1,0 +1,8 @@
+/target
+/target-prof
+/target-pgo
+*.nds
+*.state
+/screens
+*.sav
+*.zip
