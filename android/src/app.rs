@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use ezds::accel;
 use ezds::cheat::{Cheats, Choice};
-use ezds::console::{Button, Console};
+use ezds::console::{Button, Console, LID_FRAMES};
 use ezds::fb::Framebuffer;
 use ezds::pace::{DS_FPS, Pacer, Refresh, local_time, next_speed, speed_label};
 use ezds::ui::config::write_file;
@@ -106,7 +106,7 @@ enum Screen {
 }
 
 /// Pause-menu items, in order.
-const MENU: [&str; 14] = [
+const MENU: [&str; 15] = [
     "Resume",
     "Save state",
     "Load state",
@@ -115,6 +115,7 @@ const MENU: [&str; 14] = [
     "Cheats",
     "Change game",
     "Reset game",
+    "Close the lid",
     "Wide view",
     "Acceleration",
     "Filter",
@@ -174,6 +175,8 @@ pub struct App {
     fingers: BTreeMap<i32, Finger>,
     /// Where a touch on a menu started, for dragging through long lists.
     drag: Option<(i32, f32, f32)>,
+    /// Frames until the lid opens again.
+    lid: u64,
     keys: u16,
     stick: u16,
     /// Hidden while a gamepad is in use; a touch brings them back.
@@ -242,6 +245,7 @@ impl App {
             hurried: 0,
             fingers: BTreeMap::new(),
             drag: None,
+            lid: 0,
             keys: 0,
             stick: 0,
             show_touch: true,
@@ -420,6 +424,7 @@ impl App {
         self.behind = None;
         self.fingers.clear();
         self.keys = 0;
+        self.lid = 0;
         self.set_speed(1);
         if !self.settings.tips_seen {
             self.tips = true;
@@ -529,7 +534,8 @@ impl App {
         let Some(m) = self.machine.as_mut() else {
             return false;
         };
-        m.set_pad(pad);
+        let lid = if self.lid > 0 { Button::LID } else { 0 };
+        m.set_pad(pad | lid);
         m.set_touch(pen);
         // Sped-up sound would only pile up behind the picture: make none.
         let audible = self.speed == 1 && self.settings.sound;
@@ -559,6 +565,8 @@ impl App {
             }
         }
         self.pacer.ran(due);
+        self.lid = self.lid.saturating_sub(due);
+        self.layout.listens = m.listens();
         if audible {
             m.drain_into(&mut self.samples);
         }
@@ -1031,6 +1039,11 @@ impl App {
                 self.accelerate();
                 self.save_settings();
                 self.refresh_menu();
+            }
+            Some("Close the lid") => {
+                self.lid = LID_FRAMES;
+                self.toast("The lid is closed for a moment");
+                self.play();
             }
             Some("Wide view") => {
                 self.next_view();
@@ -1556,6 +1569,23 @@ mod tests {
     }
 
     #[test]
+    fn the_lid_closes_from_the_menu_and_opens_by_itself() {
+        let (_dir, _, mut app) = playing("lid", WIDE);
+        choose(&mut app, "Close the lid");
+        assert!(app.playing());
+        let mut closed = 0;
+        while app.lid > 0 || closed == 0 {
+            std::thread::sleep(Duration::from_millis(5));
+            if app.tick() {
+                assert!(game(&mut app).lid_closed());
+                closed += 1;
+            }
+        }
+        while !app.tick() {}
+        assert!(!game(&mut app).lid_closed());
+    }
+
+    #[test]
     fn a_damaged_state_leaves_the_game_alone() {
         let (dir, _, mut app) = playing("damaged", WIDE);
         let mut bytes = game(&mut app).save();
@@ -1745,7 +1775,14 @@ mod tests {
             app.step_speed();
             let d = app.layout.dpad;
             down(&mut app, 1, (d.x + d.r * 0.8, d.y));
-            ppm(&mut app, "playing");
+            for view in View::ALL {
+                app.settings.view = view;
+                app.arrange();
+                app.layout.listens = game(&mut app).listens();
+                ppm(&mut app, &format!("playing-{}", view.name()));
+            }
+            app.settings.view = View::default();
+            app.arrange();
             for filter in Filter::ALL {
                 app.settings.filter = filter;
                 ppm(&mut app, &format!("filter-{}", filter.name()));

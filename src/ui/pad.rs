@@ -96,6 +96,7 @@ pub const KEYS: &[(u16, &str)] = &[
     (Button::L | Button::R, "Q / W     L / R"),
     (Button::START, "Enter     Start"),
     (Button::SELECT, "R Shift   Select (or Backspace)"),
+    (Button::BLOW, "B         Microphone: blow (hold)"),
 ];
 
 /// Front-end hotkeys, for the Controls screen.
@@ -145,6 +146,6 @@ mod tests {
             assert_eq!(seen & bits, 0, "duplicate {bits:#x}");
             seen |= bits;
         }
-        assert_eq!(seen, 0x0fff);
+        assert_eq!(seen, 0x0fff | Button::BLOW);
     }
 }

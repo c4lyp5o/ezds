@@ -197,6 +197,9 @@ pub fn controls(fb: &mut Framebuffer, l: &Layout, pressed: u16, speed: u32) {
     pill(fb, l.select, "SELECT", pressed & Button::SELECT != 0);
     pill(fb, l.start, "START", pressed & Button::START != 0);
     pill(fb, l.menu, "MENU", false);
+    if l.listens {
+        pill(fb, l.blow, "BLOW", pressed & Button::BLOW != 0);
+    }
     if let Some(view) = l.view {
         pill(fb, view, "VIEW", false);
     }

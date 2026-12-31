@@ -1,5 +1,8 @@
 //! Shared memory and one view of it per processor. Index zero is ARM9.
-use crate::arm7::ArmBus;
+use crate::{arm7::ArmBus, console::Button};
+
+/// What HALTCNT holds from when the console goes to sleep until it wakes.
+const SLEEP: u8 = 0xc0;
 
 /// Memory of a fixed size, so that a masked offset needs no check.
 type Block<const N: usize> = Box<[u8; N]>;
@@ -48,6 +51,10 @@ pub struct Memory {
     /// Affine backgrounds count their position down the screen.
     pub affine: [[[i32; 2]; 2]; 2],
     pub touch: Option<(u8, u8)>,
+    /// The player blows into the microphone.
+    pub blowing: bool,
+    /// The program has listened to the microphone.
+    pub listened: bool,
     pub tcm: Block<49152>,
     pub queues: [std::collections::VecDeque<u32>; 2],
     pub ram: Block<0x400000>,
@@ -71,6 +78,8 @@ impl Default for Memory {
     fn default() -> Self {
         Self {
             touch: None,
+            blowing: false,
+            listened: false,
             rom: Default::default(),
             card: Default::default(),
             spi: Default::default(),
@@ -128,6 +137,49 @@ impl Memory {
     }
 
     #[inline]
+    /// The whole console sleeps, as with the lid closed, until the second CPU
+    /// gets an interrupt.
+    pub fn asleep(&self) -> bool {
+        self.halted[1] && self.io[1][0x301] & SLEEP == SLEEP && !self.interrupted(1)
+    }
+
+    /// What the microphone hears now, in 12 bits: the middle is silence, and
+    /// blowing is loud noise. It comes from the clock, so runs repeat.
+    fn microphone(&self) -> u16 {
+        if !self.blowing {
+            return 0x800;
+        }
+        let mixed = (self.tick ^ self.tick >> 7).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        (mixed >> 52) as u16
+    }
+
+    /// Hold the buttons in `pad`, as [`crate::console::Button`] has them.
+    pub fn set_pad(&mut self, pad: u16) {
+        for io in &mut self.io {
+            let control = u16::from_le_bytes([io[0x132], io[0x133]]);
+            let wanted = control & 1023;
+            let asks = |held: u16| match control >> 14 {
+                1 => held & wanted != 0,
+                3 => held & wanted == wanted,
+                _ => false,
+            };
+            let before = !u16::from_le_bytes([io[0x130], io[0x131]]) & 1023;
+            io[0x130..0x132].copy_from_slice(&(!pad & 1023).to_le_bytes());
+            io[0x136] = (io[0x136] & !3) | ((!pad >> 10) & 3) as u8;
+            if asks(pad) && !asks(before) {
+                io[0x215] |= 1 << 4;
+            }
+        }
+        self.blowing = pad & Button::BLOW != 0;
+        // Only the second CPU has the lid, and hears when it opens.
+        let io = &mut self.io[1];
+        let closed = pad & Button::LID != 0;
+        if io[0x136] & 128 != 0 && !closed {
+            io[0x216] |= 1 << 6;
+        }
+        io[0x136] = (io[0x136] & 127) | u8::from(closed) << 7;
+    }
+
     pub fn interrupted(&self, cpu: usize) -> bool {
         let io = &self.io[cpu];
         let word = |at: usize| u32::from_le_bytes([io[at], io[at + 1], io[at + 2], io[at + 3]]);
@@ -609,19 +661,25 @@ impl<C: Cpu> Bus<'_, C> {
         }
         if a == 0x040001c2 && self.1.index() == 1 && self.0.io[1][0x1c1] & 3 == 2 {
             let (x, y) = self.0.touch.unwrap_or_default();
+            let sound = self.0.microphone();
+            self.0.listened |= v & 0xf0 == 0xe0;
             let io = &mut self.0.io[1];
+            // The end of the last answer comes while the next is asked for.
+            io[0x1c2] = io[0x1c4];
             if v & 128 != 0 {
                 let raw = match (v >> 4) & 7 {
                     1 => u16::from(y) * 16,
                     5 => u16::from(x) * 16,
+                    6 => sound,
                     _ => 0,
                 };
                 io[0x1c4..0x1c6].copy_from_slice(&(raw << 3).to_be_bytes());
-                io[0x1c2] = 0;
             } else {
-                io[0x1c2] = io[0x1c4];
                 io[0x1c4] = io[0x1c5];
                 io[0x1c5] = 0;
+            }
+            if io[0x1c1] & 0xc0 == 0xc0 {
+                io[0x216] |= 128;
             }
             return;
         }
@@ -638,7 +696,6 @@ impl<C: Cpu> Bus<'_, C> {
             self.0.io[1][0x138] = self.0.rtc.write(v, self.0.tick);
             return;
         }
-        // Sleep is taken as halt.
         if a == 0x04000301 && self.1.index() == 1 && v & 0x80 != 0 {
             self.0.halted[1] = true
         }
@@ -794,6 +851,9 @@ impl<C: Cpu> ArmBus for Bus<'_, C> {
             true
         } else if n == 6 || n == 7 && self.1.index() == 1 {
             self.0.halted[self.1.index()] = true;
+            if n == 7 {
+                self.0.io[1][0x301] = SLEEP;
+            }
             true
         } else {
             // The BIOS returns from calls it does not know.
@@ -947,6 +1007,59 @@ mod tests {
         assert!(!m.halted[0]);
         Bus(&mut m, 0).cp15(0xe07_0f90, 0);
         assert!(m.halted[0]);
+    }
+
+    #[test]
+    fn the_microphone_hears_silence_or_blowing() {
+        let mut m = Memory::default();
+        let mut listen = |blow: u16| {
+            m.set_pad(blow);
+            (0..200)
+                .map(|_| {
+                    m.tick += 2000;
+                    let mut bus = Bus(&mut m, 1);
+                    bus.write16(0x40001c0, 0x8a00);
+                    bus.write8(0x40001c2, 0xe4);
+                    // The second half comes with the next question.
+                    let bytes = [0, 0xe4].map(|v| {
+                        bus.write8(0x40001c2, v);
+                        bus.read8(0x40001c2)
+                    });
+                    u16::from_be_bytes(bytes) >> 3
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(listen(0).iter().all(|&v| v == 0x800));
+        let loud = listen(Button::BLOW);
+        let far = |v: &&u16| v.abs_diff(0x800) > 0x400;
+        assert!((60..140).contains(&loud.iter().filter(far).count()));
+        assert!(loud.iter().all(|&v| v < 0x1000));
+        assert!(m.listened);
+    }
+
+    #[test]
+    fn opening_the_lid_and_chosen_keys_interrupt() {
+        let mut m = Memory::default();
+        let lid = |m: &Memory| (m.io[1][0x136] >> 7, m.io[1][0x216] >> 6 & 1);
+        m.set_pad(0);
+        assert_eq!(lid(&m), (0, 0));
+        m.set_pad(Button::LID);
+        assert_eq!(lid(&m), (1, 0));
+        m.set_pad(0);
+        assert_eq!(lid(&m), (0, 1));
+
+        let mut press = |control: u16, pad: u16| {
+            m.set_pad(0);
+            m.io[0][0x215] = 0;
+            m.io[0][0x132..0x134].copy_from_slice(&control.to_le_bytes());
+            m.set_pad(pad);
+            m.io[0][0x215] >> 4 & 1
+        };
+        let both = Button::A | Button::START;
+        assert_eq!(press(both, both), 0, "not asked for");
+        assert_eq!(press(0x4000 | both, Button::A), 1, "either");
+        assert_eq!(press(0xc000 | both, Button::A), 0, "one of both");
+        assert_eq!(press(0xc000 | both, both), 1, "both");
     }
 
     #[test]

@@ -17,7 +17,7 @@ use super::{
 };
 use crate::accel;
 use crate::cheat::{Cheats, Choice};
-use crate::console::{Button, Console};
+use crate::console::{Button, Console, LID_FRAMES};
 use crate::fb::Framebuffer;
 use crate::layout::{H, Screens, W};
 use crate::pace::{Pacer, local_time, next_speed, speed_label};
@@ -104,6 +104,7 @@ enum Pause {
     Filter,
     Accel,
     Screens,
+    Lid,
     Cheats,
     Controls,
     Launcher,
@@ -111,7 +112,7 @@ enum Pause {
 }
 
 /// The pause menu, in order.
-const PAUSE: [Pause; 18] = [
+const PAUSE: [Pause; 19] = [
     Pause::Resume,
     Pause::Save,
     Pause::Load,
@@ -120,6 +121,7 @@ const PAUSE: [Pause; 18] = [
     Pause::Screenshot,
     Pause::Speed,
     Pause::Screens,
+    Pause::Lid,
     Pause::Accel,
     Pause::Filter,
     Pause::Size,
@@ -200,6 +202,8 @@ struct App {
     pen: Option<(u8, u8)>,
     pen_frames: u32,
     pen_down: bool,
+    /// Frames until the lid opens again.
+    lid: u64,
     /// When the game's save was last looked at.
     saved_at: Instant,
     /// Frames per second for the status bar, and its count so far.
@@ -239,6 +243,7 @@ impl App {
             pen: None,
             pen_frames: 0,
             pen_down: false,
+            lid: 0,
             saved_at: now,
             rate: 0.0,
             rate_at: now,
@@ -304,6 +309,7 @@ impl App {
                 Pause::Filter => format!("Filter: {}", self.cfg.filter.label()),
                 Pause::Accel => accel::label(self.cfg.accel),
                 Pause::Screens => format!("Screens: {}", self.cfg.screens.label()),
+                Pause::Lid => "Close the lid".into(),
                 Pause::Cheats => "Cheats...".into(),
                 Pause::Controls => "Controls".into(),
                 Pause::Launcher => "Return to launcher".into(),
@@ -380,6 +386,7 @@ impl App {
         machine.set_cheats(self.cheats.codes());
         self.rewind.clear();
         self.pen = None;
+        self.lid = 0;
         self.machine = Some(machine);
         self.rom_path = Some(path.to_path_buf());
         // Every game starts at normal speed.
@@ -728,6 +735,11 @@ impl App {
             Pause::Filter => self.next_filter(),
             Pause::Accel => self.next_accel(),
             Pause::Screens => self.next_screens(),
+            Pause::Lid => {
+                self.lid = LID_FRAMES;
+                self.say("The lid is closed for a moment");
+                self.resume();
+            }
             Pause::Cheats => {
                 self.cheats.open();
                 self.cheat_menu.selected = 0;
@@ -806,7 +818,9 @@ impl App {
             return;
         };
         self.rewind.record(m);
-        m.set_pad(pad);
+        let lid = if self.lid > 0 { Button::LID } else { 0 };
+        self.lid = self.lid.saturating_sub(1);
+        m.set_pad(pad | lid);
         m.set_touch(self.pen);
         m.run_frame();
         m.drain_into(&mut self.sample_buf);
@@ -1160,6 +1174,7 @@ fn keyboard_pad(win: &Window) -> u16 {
         (Key::Down, Button::DOWN),
         (Key::Left, Button::LEFT),
         (Key::Right, Button::RIGHT),
+        (Key::B, Button::BLOW),
     ]
     .iter()
     .filter(|(k, _)| win.is_key_down(*k))
@@ -1753,6 +1768,20 @@ mod tests {
         assert!(matches!(app.screen, Screen::Help));
         app.key(UiKey::Enter);
         assert!(matches!(app.screen, Screen::Paused));
+    }
+
+    #[test]
+    fn the_lid_closes_from_the_menu_and_opens_by_itself() {
+        let (_dir, _, mut app) = fixture("lid.nds");
+        app.key(UiKey::Escape);
+        choose(&mut app, Pause::Lid);
+        assert!(matches!(app.screen, Screen::Running));
+        for _ in 0..LID_FRAMES {
+            frame(&mut app);
+            assert!(game(&mut app).lid_closed());
+        }
+        frame(&mut app);
+        assert!(!game(&mut app).lid_closed());
     }
 
     #[test]

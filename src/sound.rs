@@ -292,6 +292,14 @@ impl Channel {
 }
 
 impl Sound {
+    /// A frame without sound, for a console that sleeps.
+    pub fn silence(&mut self) {
+        if self.wanted {
+            let more = (263 * 2130 / PERIOD) as usize * 2;
+            self.samples.resize(self.samples.len() + more, 0);
+        }
+    }
+
     /// Make one stereo sample.
     fn step(&mut self, m: &mut Memory) {
         let control = m.sound16(0x500);

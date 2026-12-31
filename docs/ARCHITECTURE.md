@@ -54,6 +54,16 @@ has the clocks for which each is still busy: every fetch, read, write and DMA
 unit adds to it. When both are asleep or busy, the clock goes straight to the
 next moment something can happen.
 
+### Sleep
+
+A game sleeps when the lid closes. Then everything stands still, not only the
+ARM7 that asked for it: `Console::run_frame` counts the frame, makes silence and
+keeps the last picture, until the ARM7 gets an interrupt it wants. With the ARM9
+awake, Mario Kart DS went to sleep twice and never came back.
+
+The lid and blowing are held like buttons, as bits of `Console::set_pad`. The
+noise comes from the clock, so runs still repeat.
+
 ### Waiting loops
 
 Programs spend much of their time in a short loop, waiting. `Probe` watches each
@@ -138,5 +148,5 @@ whole. Each older one is the bytes in which it differs from the next.
 
 ## Scope
 
-Nintendo DS games for one player, with buttons and the touch screen.
-[Known gaps](../DEVELOPER.md#known-gaps) lists what is missing.
+Nintendo DS games for one player, with buttons, the touch screen, blowing and
+the lid. [Known gaps](../DEVELOPER.md#known-gaps) lists what is missing.

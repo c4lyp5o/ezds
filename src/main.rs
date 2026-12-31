@@ -165,6 +165,8 @@ fn button(name: &str) -> Option<u16> {
         "R" => Button::R,
         "START" => Button::START,
         "SELECT" => Button::SELECT,
+        "BLOW" => Button::BLOW,
+        "LID" => Button::LID,
         "UP" => Button::UP,
         "DOWN" => Button::DOWN,
         "LEFT" => Button::LEFT,

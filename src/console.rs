@@ -133,10 +133,11 @@ impl Console {
         self.drawing.accelerate(scale)
     }
     pub fn set_pad(&mut self, pad: u16) {
-        for io in &mut self.mem.io {
-            io[304..306].copy_from_slice(&(!pad & 1023).to_le_bytes());
-            io[310] = (io[310] & !3) | ((!pad >> 10) & 3) as u8;
-        }
+        self.mem.set_pad(pad);
+    }
+    /// The game has listened to the microphone since it started.
+    pub fn listens(&self) -> bool {
+        self.mem.listened
     }
     /// The end of the next slice, or if both CPUs are asleep, the next tick
     /// at which anything can happen.
@@ -181,6 +182,9 @@ impl Console {
         let interrupted = bus.0.interrupted(i);
         if interrupted {
             bus.0.halted[i] = false;
+            if i == 1 {
+                bus.0.io[1][0x301] = 0;
+            }
             if bus.0.io[i][0x208] & 1 != 0 {
                 crate::bios::enter_irq(cpu, &mut bus);
             }
@@ -205,6 +209,12 @@ impl Console {
         }
     }
     pub fn run_frame(&mut self) {
+        if self.mem.asleep() {
+            // Everything stands still, and the last picture stays.
+            self.mem.sound.silence();
+            self.frame.number += 1;
+            return;
+        }
         for codes in &self.cheats {
             // As the second CPU: only it sees the X and Y buttons.
             cheat::apply(codes, &mut Bus(&mut self.mem, 1));
@@ -263,7 +273,9 @@ impl Console {
                     if self.mem.gx.irq_on() {
                         self.mem.geometry_irq();
                     }
-                    self.run_cpu(Nine, passed);
+                    if !self.mem.asleep() {
+                        self.run_cpu(Nine, passed);
+                    }
                     self.run_cpu(Seven, passed);
                 }
                 self.mem.run_sound();
@@ -288,6 +300,11 @@ impl Console {
     #[doc(hidden)]
     pub fn poke(&mut self, a: u32, v: u32) {
         Bus(&mut self.mem, 0).store32(a, v)
+    }
+    /// For tests.
+    #[doc(hidden)]
+    pub fn lid_closed(&self) -> bool {
+        self.mem.io[1][0x136] & 128 != 0
     }
     /// For tests.
     #[doc(hidden)]
@@ -537,6 +554,7 @@ impl Console {
         m.refresh();
         m.resume_sound(version >= 9);
         m.sound.wanted = self.mem.sound.wanted;
+        m.listened = self.mem.listened;
         self.cpu = cpu;
         self.mem = m;
         self.drawing.reset();
@@ -561,6 +579,10 @@ impl cheat::Memory for Bus<'_, usize> {
     }
 }
 
+/// Frames for which "Close the lid" keeps it closed: long enough for a game to
+/// go to sleep, and it opens again by itself.
+pub const LID_FRAMES: u64 = 120;
+
 pub struct Button;
 impl Button {
     pub const A: u16 = 1 << 0;
@@ -575,6 +597,10 @@ impl Button {
     pub const L: u16 = 1 << 9;
     pub const X: u16 = 1 << 10;
     pub const Y: u16 = 1 << 11;
+    /// Not buttons, but held like them: blowing into the microphone, and
+    /// keeping the lid closed.
+    pub const BLOW: u16 = 1 << 12;
+    pub const LID: u16 = 1 << 13;
 }
 impl Console {
     pub fn set_touch(&mut self, p: Option<(u8, u8)>) {
@@ -627,6 +653,41 @@ mod tests {
 
     fn count(c: &mut Console) -> u32 {
         Bus(&mut c.mem, 0).load32(0x0210_0000)
+    }
+
+    #[test]
+    fn sleep_stops_everything_until_the_lid_opens() {
+        let mut c = Console::from_rom(counting_rom()).unwrap();
+        c.set_capture(true);
+        c.set_pad(Button::LID);
+        c.run_frame();
+        // The second CPU sleeps until the lid opens.
+        let mut bus = Bus(&mut c.mem, 1);
+        bus.store32(0x0400_0210, 1 << 22);
+        bus.store8(0x0400_0301, 0xc0);
+        let (before, tick) = (count(&mut c), c.mem.tick);
+        c.drain_into(&mut vec![]);
+        c.run_frame();
+        assert_eq!((count(&mut c), c.mem.tick), (before, tick));
+        assert_eq!(c.frame().number, 2);
+        let mut silence = vec![];
+        c.drain_into(&mut silence);
+        assert!(silence.len() > 1000 && silence.iter().all(|&v| v == 0));
+        // Also from a state.
+        let state = c.save();
+        c.load(&state).unwrap();
+        c.run_frame();
+        assert_eq!(count(&mut c), before);
+
+        c.set_pad(0);
+        c.run_frame();
+        assert!(count(&mut c) > before && !c.mem.halted[1]);
+        // A plain halt afterwards stops only the one CPU.
+        c.mem.halted[1] = true;
+        c.mem.io[1][0x216] = 0;
+        let before = count(&mut c);
+        c.run_frame();
+        assert!(count(&mut c) > before);
     }
 
     #[test]

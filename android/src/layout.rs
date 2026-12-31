@@ -139,6 +139,9 @@ pub struct Layout {
     pub fast: Pill,
     /// Changes the [`View`]; only on a wide display.
     pub view: Option<Pill>,
+    /// Blows into the microphone; only in a game that `listens`.
+    pub blow: Pill,
+    pub listens: bool,
 }
 
 impl Layout {
@@ -168,6 +171,8 @@ impl Layout {
 
         let cy;
         let (l, r, select, start, menu, fast, view_pill);
+        // Under L, where it covers the least.
+        let mut blow = pill(margin, margin + pill_h + gap, 96.0);
         if wide {
             // The four round buttons are 5 radii across.
             let bottom = h - margin;
@@ -214,6 +219,7 @@ impl Layout {
                     start = row(x, y, across, 3, 0);
                     view_pill = row(x, y, across, 3, 1);
                     menu = row(x, y, across, 3, 2);
+                    blow = row(margin, y + pill_h + gap, across, 1, 0);
                 }
             }
         } else {
@@ -232,6 +238,7 @@ impl Layout {
             select = row(x, low, across, 2, 0);
             start = row(x, low, across, 2, 1);
             view_pill = select;
+            blow = row(x, low - pill_h - gap, across, 1, 0);
         }
 
         // The D-pad on the left; on the right A, B, X and Y in a diamond, as
@@ -260,6 +267,8 @@ impl Layout {
             menu,
             fast,
             view: wide.then_some(view_pill),
+            blow,
+            listens: false,
         }
     }
 
@@ -317,6 +326,7 @@ impl Layout {
             || [self.l, self.r, self.select, self.start]
                 .iter()
                 .any(|p| p.hit(x, y, 0.0))
+            || self.listens && self.blow.hit(x, y, 0.0)
     }
 
     /// The DS buttons a finger at (x, y) presses.
@@ -360,6 +370,9 @@ impl Layout {
             if p.hit(x, y, self.slack()) {
                 pressed |= bit;
             }
+        }
+        if self.listens && self.blow.hit(x, y, self.slack()) {
+            pressed |= Button::BLOW;
         }
         pressed
     }
@@ -443,7 +456,7 @@ mod tests {
                 let (x, y) = (p.x as f32, p.y as f32);
                 (x, y, x + p.w as f32, y + p.h as f32)
             };
-            let pills = [l.l, l.r, l.select, l.start, l.menu, l.fast];
+            let pills = [l.l, l.r, l.select, l.start, l.menu, l.fast, l.blow];
             let mut boxes: Vec<_> = pills.into_iter().chain(l.view).map(pill).collect();
             boxes.push(round(l.dpad));
             let (left, right) = (round(l.y), round(l.a));
@@ -459,6 +472,18 @@ mod tests {
                     assert!(apart, "{name}: {i} at {a:?} and {j} at {b:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn blow_is_a_button_only_in_a_game_that_listens() {
+        for (name, mut l) in layouts() {
+            let p = l.blow;
+            let (x, y) = (p.x as f32 + p.w as f32 / 2.0, p.y as f32 + p.h as f32 / 2.0);
+            assert_eq!(l.buttons_at(x, y) & Button::BLOW, 0, "{name}");
+            l.listens = true;
+            assert_eq!(l.buttons_at(x, y) & Button::BLOW, Button::BLOW, "{name}");
+            assert!(l.on_button(x, y));
         }
     }
 

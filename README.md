@@ -17,7 +17,8 @@ You bring the games: ezds does not come with any.
 
 - **Both screens, your way.** One above the other or side by side, and on a
   phone held sideways with either one large.
-- **Touch.** The mouse or your finger is the stylus.
+- **Touch, microphone and lid.** The mouse or your finger is the stylus. A button
+  blows into the microphone, and the menu closes the lid.
 - **Works without a BIOS.** ezds does the work of the BIOS and the firmware
   itself.
 - **Sharper 3D.** Your graphics chip can draw at 2 or 4 times the console's
@@ -139,6 +140,7 @@ Not working? See [Not working?](#not-working)
 | Enter | Start |
 | Right Shift or Backspace | Select |
 | Mouse | Touch screen: click, or hold and drag |
+| B (hold) | Blow into the microphone |
 | F | Speed: normal, x2, x4, x8 |
 | Tab (hold) | Fast-forward, as fast as your computer goes |
 | R (hold) | Rewind, up to 15 seconds |
@@ -165,6 +167,7 @@ must work as an Xbox controller; many others have a switch or button for that.
 - **START** and **SELECT** are the console's own buttons.
 - **>>** speeds the game up. Tap it again for x4, x8 and back to normal.
 - **VIEW** moves the screens. You see it when you hold the phone sideways.
+- **BLOW** blows into the microphone. You see it only in games that listen.
 - **MENU**, or your phone's Back gesture, pauses the game.
 
 A Bluetooth or USB gamepad works too, and the touch buttons hide while you use
@@ -189,6 +192,26 @@ On Android:
 
 You should see the screens move at once. ezds remembers your choice. A phone
 held upright shows both screens at full width, with the buttons below.
+
+### Blow into the microphone
+
+Some games want you to blow, for example to put out a candle.
+
+1. Hold **B** on a computer, or **BLOW** on Android.
+2. Let go when the game has noticed.
+
+ezds makes the sound of blowing itself: it never listens to your own microphone.
+Games that want to hear words do not understand it.
+
+### Close the lid
+
+Some puzzles want you to close the DS and open it again.
+
+1. Open the menu.
+2. Choose **Close the lid**.
+
+You should see the game stand still without sound. After two seconds the lid
+opens by itself, and the game goes on.
 
 ## Speed up a game
 
@@ -306,7 +329,7 @@ them.
 | *Not a game this can run* (Android) | The same as the rows above. ezds does not keep the file. |
 | The game stops at a black screen | The game does not run yet. |
 | Gamepad does nothing on Windows | Switch it to its Xbox (XInput) mode. |
-| The microphone does nothing | ezds has none yet: games hear silence. |
+| The game does not hear you | ezds does not use your microphone. [Blow with a button](#blow-into-the-microphone) instead. |
 | *No acceleration: …* | Your graphics chip or its driver cannot do this, or draws it wrong. The game goes on without. |
 | Something is drawn wrong with acceleration | Set **Acceleration** to **off**. |
 | A picture filter does nothing | Set **Acceleration** to **off**. On a computer, choose a larger **Window size** too. |

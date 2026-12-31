@@ -25,6 +25,8 @@ Android, written from scratch.
 - **Acceleration**: a switch in the menu (F4 on a computer) that lets the
   graphics chip draw 3D, 2 or 4 times as sharp. Off is the console's own
   picture.
+- **Microphone and lid:** hold B on a computer or **BLOW** on Android to blow, and
+  choose **Close the lid** in the menu for games that ask for it.
 - In-game saves are written within seconds. Save states freeze a game at any
   moment: four slots a game on computers, one on Android.
 - **Restore save** brings back an in-game save that a save state replaced.
@@ -50,6 +52,5 @@ Android, written from scratch.
 
 - No sound, gamepads or acceleration on macOS.
 - DSi games, and `.7z` files.
-- The microphone, closing the lid, Wi-Fi and the slot for Game Boy Advance
-  games.
+- Your own microphone, Wi-Fi and the slot for Game Boy Advance games.
 - Sprite mosaic and the console's own edge smoothing.

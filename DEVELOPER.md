@@ -81,7 +81,7 @@ opens the launcher.
 | --- | --- |
 | `--rom PATH` | The game: a `.nds`, or a `.zip` holding one |
 | `--frames N` | Frames to run (default 60) |
-| `--press NAMES@FIRST-LAST` | Hold buttons from one frame to another, such as `A+UP@300-305`. Can be given again. Names: `A`, `B`, `X`, `Y`, `L`, `R`, `START`, `SELECT`, `UP`, `DOWN`, `LEFT`, `RIGHT` |
+| `--press NAMES@FIRST-LAST` | Hold buttons from one frame to another, such as `A+UP@300-305`. Can be given again. Names: `A`, `B`, `X`, `Y`, `L`, `R`, `START`, `SELECT`, `UP`, `DOWN`, `LEFT`, `RIGHT`, and `BLOW` and `LID` for the microphone and a closed lid |
 | `--touch X,Y@FIRST-LAST` | Hold the stylus on a point of the touch screen, 0-255 by 0-191. Can be given again |
 | `--dump PATH` | Write the last frame, both screens, as a PNG |
 | `--dump-scale N` | Upscale the `--dump` picture 1-8 times (default 1) |
@@ -222,7 +222,7 @@ but few have been tried.
 
 | Game | How far |
 | --- | --- |
-| Mario Kart DS | Races, on a phone at full speed. Its sound had faults there; two are fixed, not yet heard on a phone |
+| Mario Kart DS | Races, on a phone at full speed. Its sound is good there |
 | New Super Mario Bros. | Playing World 1-1, not yet cleared |
 | Super Mario 64 DS | A new game, outside the castle. No star yet |
 | Advance Wars: Dual Strike | Campaign, at the briefing for mission 1 |
@@ -230,7 +230,7 @@ but few have been tried.
 | Mario Party DS | Title screen, and it created its save |
 | Kirby Super Star Ultra, Pokémon HeartGold | Their openings |
 | Pokémon Platinum | Starts, and reads the right time from the clock |
-| Phantom Hourglass | Starts. It uses the microphone, which reads as silence |
+| Phantom Hourglass | Its opening. It listens to the microphone; no puzzle with it was tried yet |
 
 ### Accuracy
 
@@ -244,7 +244,8 @@ modelled, so its timing is partly a guess.
 
 ### Known gaps
 
-- The microphone reads as silence. There is no lid, key interrupt or Wi-Fi.
+- The microphone hears only silence or blowing, which is noise that ezds makes.
+- No Wi-Fi.
 - No sprite mosaic, no antialiasing, and no pictures sent from main memory. The
   DMA triggers for those and for the start of the display never fire.
 - A sound capture unit cannot add one channel to another. The bias level and
@@ -255,7 +256,7 @@ modelled, so its timing is partly a guess.
   GetBootProcs.
 - No published cheat code has been tried in a game.
 - No DSi games. No `.7z` files.
-- Acceleration has not been tried on a phone, and there is none on macOS.
+- Acceleration has been tried on one phone, and there is none on macOS.
 - ezds has not been built on macOS or Linux arm64.
 
 ## Speed
