@@ -1,8 +1,7 @@
 # ezds developer guide
 
 How to build ezds, test it, find your way around the code and cut a release.
-[README.md](README.md) is for players. [HANDOFF.md](HANDOFF.md) has what is in
-progress.
+[README.md](README.md) is for players.
 
 ## Build from source
 
@@ -128,11 +127,11 @@ fixture (`tools/arm7_to_bin.py` builds it) to run that:
 EZDS_ARM7_BIN=arm7_full.bin cargo test --release --test arm7_sst
 ```
 
-A test in `hard.rs` compares the graphics chip with the software drawing. A
-computer without OpenGL passes it over. To see whether it ran:
+The tests in `hard.rs` compare the graphics chip with the software drawing. A
+computer without OpenGL passes them over. To see whether they ran:
 
 ```bash
-cargo test --features window the_graphics_chip -- --nocapture
+cargo test --features window hard:: -- --nocapture
 ```
 
 If you see `skipped:`, nothing was tested. [Acceleration
@@ -223,7 +222,7 @@ but few have been tried.
 
 | Game | How far |
 | --- | --- |
-| Mario Kart DS | Races, on a phone at full speed. The sound was "a bit off sometimes"; two faults were fixed since |
+| Mario Kart DS | Races, on a phone at full speed. Its sound had faults there; two are fixed, not yet heard on a phone |
 | New Super Mario Bros. | Playing World 1-1, not yet cleared |
 | Super Mario 64 DS | A new game, outside the castle. No star yet |
 | Advance Wars: Dual Strike | Campaign, at the briefing for mission 1 |
@@ -252,6 +251,8 @@ modelled, so its timing is partly a guess.
   the speaker's power bit do nothing.
 - The clock's alarms never go off, and games cannot set the date.
 - The divider and card reads give their results at once.
+- Three BIOS functions are missing: SoftReset, and the ARM7's CustomHalt and
+  GetBootProcs.
 - No published cheat code has been tried in a game.
 - No DSi games. No `.7z` files.
 - Acceleration has not been tried on a phone, and there is none on macOS.

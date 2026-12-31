@@ -38,6 +38,6 @@ program's handler sets, at DTCM + 0x3ff8 on the ARM9 and 0x0380fff8 on the ARM7.
 ## Checked on 2026-12-30
 
 Ten games ran for 900 frames from power on and showed the scenes they showed
-before. Mario Kart DS, Pokemon HeartGold and Kirby gave the same state again
+before. Mario Kart DS, Pokémon HeartGold and Kirby gave the same state again
 from a saved one. HeartGold and Platinum read the right date and time from the
 clock. Nothing was played by hand.

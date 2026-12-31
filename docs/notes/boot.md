@@ -65,7 +65,7 @@ software 3D renderer. These faults kept games from starting:
 - The ARM9 wait-for-interrupt instruction was decoded wrongly and never slept.
 - An interrupt during WaitByLoop was held until the wait ended. The wait now
   runs in short parts, and interrupts come in between them.
-- Mario Kart DS and Pokemon HeartGold write default Wi-Fi settings when they
+- Mario Kart DS and Pokémon HeartGold write default Wi-Fi settings when they
   find none. The firmware's settings area now accepts writes.
 - A restored geometry matrix did not reach the next vertex.
 

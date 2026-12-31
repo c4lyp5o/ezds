@@ -2,7 +2,6 @@
 
 Guidance for AI coding agents working on ezds, one of the ez* apps. Humans:
 [DEVELOPER.md](DEVELOPER.md) has the same commands with more context.
-[HANDOFF.md](HANDOFF.md) has where the work stands and what comes next.
 
 ## Ground rules
 
@@ -36,7 +35,7 @@ Guidance for AI coding agents working on ezds, one of the ez* apps. Humans:
 - Drawing is on a thread of its own with its own copy of video memory. The console must send it whatever changes, or the picture is wrong.
 - When a field in a save state changes, raise the version in `src/console.rs` and keep reading the older ones (back to `EZDS03`).
 - A state holds the in-game save, so loading one brings the old save back, unlike in ezps. The front ends must use `Console::load_keeping`, which keeps the save that is replaced for "Restore save".
-- Acceleration (`accel`, `hard`): software drawing is the default and the reference. What a program can read back always comes from `raster`. The test in `hard.rs` prints "skipped" and passes on a computer without OpenGL: that is not a pass.
+- Acceleration (`accel`, `hard`): software drawing is the default and the reference. What a program can read back always comes from `raster`. The tests in `hard.rs` print "skipped" and pass on a computer without OpenGL: that is not a pass.
 - The front ends (command line, window, Android) talk to `Console` (`src/console.rs`).
 - `android/` is its own Cargo workspace. `android/src/app.rs` has no Android in it, so test there.
 - Files: `saves`, `states`, `screens` and `cheats` in `%LOCALAPPDATA%\ezds` or `~/.config/ezds`, never next to the ROM.

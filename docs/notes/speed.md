@@ -1,8 +1,8 @@
 # Where the time goes
 
-This was the split before the two changes below. Measured on 2026-12-30 on an i5-6500T, release build, one thread, 200 frames
-of play or menus from a saved state. A DS frame lasts 16.7 ms. Milliseconds
-per frame:
+This was the split before the two changes that follow. Measured on 2026-12-30 on
+an i5-6500T, release build, one thread, 200 frames of play or menus from a saved
+state. A DS frame lasts 16.7 ms. Milliseconds per frame:
 
 | Game | CPUs, DMA and geometry | 3D drawing | 2D and the rest | Total |
 | --- | --- | --- | --- | --- |
@@ -99,16 +99,16 @@ best of three runs, without loading. Milliseconds a frame:
   instruction, chosen by bits 20-27 and 4-7 (Thumb: 6-15). The ARMv5 checks are
   settled when it is built.
 - **Short paths to memory.** `Bus::quick` reaches main memory and the memory
-  inside the CPUs. `Memory::map_tcm` works out where the latter is only when CP15
-  changes.
+  inside the CPUs. `Memory::map_tcm` works out where the latter is only when
+  CP15 changes.
 - **Timers are only looked at** when both CPUs are asleep or busy.
 
 Decoded blocks were not built. Decoding is now one table lookup, and
 instructions are still read from memory each time, so nothing has to be dropped
 when code is written. Inlining `step` made no difference.
 
-Ten games gave the same state, picture and sound after 1200 frames from power on,
-byte for byte. So did the five scenes above after 300.
+Ten games gave the same state, picture and sound after 1200 frames from power
+on, byte for byte. So did the five scenes above after 300.
 
 In the same samples the main thread had 4.4 ms of work a frame in New Super
 Mario Bros. (7.3 before) and 7.5 in Mario Kart DS (10.6 before). `gx.rs` itself
@@ -116,14 +116,15 @@ was 8% and 15% of that, not counting the DMA and bus writes that feed it.
 
 ### Geometry commands
 
-These came next. The whole path, with the DMA and bus writes that feed it, took 0.40
-ms a frame in New Super Mario Bros. and 1.46 in Mario Kart DS, not the 4 ms found
-before. Now it takes 0.23 and 0.94. Mario Kart DS went from 10.5 to 9.9 ms a frame in
-all; the other scenes hardly changed.
+These came next. The whole path, with the DMA and bus writes that feed it, took
+0.40 ms a frame in New Super Mario Bros. and 1.46 in Mario Kart DS, not the 4 ms
+found before. Now it takes 0.23 and 0.94. Mario Kart DS went from 10.5 to 9.9 ms
+a frame in all; the other scenes hardly changed.
 
 - DMA to the FIFO has a loop of its own in `dma.rs`.
 - Parameters and times of commands are tables.
-- A polygon in full view is not clipped, and small ones find their front in 64 bits.
+- A polygon in full view is not clipped, and small ones find their front in 64
+  bits.
 
 The same checks passed, and so did 40 seconds of a race. What is left is spread
 thin: matrices, vertices and the queue of times.
@@ -131,9 +132,9 @@ thin: matrices, vertices and the queue of times.
 To make the first two scenes again, run from power on. Each press is held for
 six frames, from the frame given:
 
-- New Super Mario Bros.: A at 300, Start 500, A 700, 850, 1000, 1150, Start 1520,
-  A 1610, Start 1700, A every 90 from 1790 to 2510, Right 2850 (11 frames), A 2950,
-  3050. Save at 3320.
+- New Super Mario Bros.: A at 300, Start 500, A 700, 850, 1000, 1150, Start
+  1520, A 1610, Start 1700, A every 90 from 1790 to 2510, Right 2850 (11
+  frames), A 2950, 3050. Save at 3320.
 - Mario Kart DS: A every 200 from 400 to 1200, then every 90 from 1520 to 2510.
   Save at 2800.
 

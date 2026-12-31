@@ -251,8 +251,10 @@ misbehaves, switch the cheat off and load that state.
 
 You should see smoother edges on people and buildings at once. Your graphics
 chip now does the 3D drawing. Flat pictures stay as they are, and picture
-filters rest while it is on. **Off** gives the console's own picture back, and
-your save states work with every setting. If a game slows down at 4x, use 2x.
+filters rest while it is on. If a game slows down at 4x, use 2x.
+
+**Off** is the default. ezds then draws everything without the graphics chip,
+and you see the console's own picture. Your save states work with every setting.
 macOS does not have this yet.
 
 ### Use a picture filter

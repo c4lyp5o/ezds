@@ -23,20 +23,22 @@ Fantasy Tactics A2 gave the same sound and state again from a saved state.
 
 ## First report from a phone
 
-The owner played Mario Kart DS on a phone at full speed: "only the sound is a bit
-off sometimes". What was looked at on 2026-12-30:
+Mario Kart DS ran at full speed on a phone, but its sound was sometimes a bit
+off. What was looked at on 2026-12-30:
 
-- **The emulated sound is not the cause found.** Mario Kart DS and New Super Mario
-  Bros. record all of the mixer and play it back through channels 1 and 3, after
-  the program has widened the stereo. Over 30 seconds of each, left plus right came
-  back whole for every sample, exactly one loop later. The speed work of that day did
-  not change a sample.
-- **The playback was not even.** The app ran at most two frames for a picture and
-  forgot the rest. In a simulation of a 60 Hz phone, a game held up for 50 ms lost a
-  frame or two, and the pitch fell by up to 190 cents. Now missed frames are made up
-  for over the next pictures (`CATCH_UP` in `android/src/app.rs`): 63 cents at worst.
-- **After running dry, the sound could start again up to 10 semitones too high**,
-  because it took the catching up for the game's speed. That is fixed in `Stream`.
+- **The emulated sound is not the cause found.** Mario Kart DS and New Super
+  Mario Bros. record all of the mixer and play it back through channels 1 and 3,
+  after the program has widened the stereo. Over 30 seconds of each, left plus
+  right came back whole for every sample, exactly one loop later. The speed work
+  of that day did not change a sample.
+- **The playback was not even.** The app ran at most two frames for a picture
+  and forgot the rest. In a simulation of a 60 Hz phone, a game held up for 50
+  ms lost a frame or two, and the pitch fell by up to 190 cents. Now missed
+  frames are made up for over the next pictures (`CATCH_UP` in
+  `android/src/app.rs`): 63 cents at worst.
+- **After running dry, the sound could start again up to 10 semitones too
+  high**, because it took the catching up for the game's speed. That is fixed in
+  `Stream`.
 
-A hold-up of 83 ms is still heard as a gap. Whether this is what the owner heard is
-not known. If not, ask whether it crackles, bends, or plays wrong notes.
+A hold-up of 83 ms is still heard as a gap. Whether this is what was heard is
+not known. If it is not, ask whether it crackles, bends, or plays wrong notes.
