@@ -93,6 +93,8 @@ enum Pause {
     Reset,
     Save,
     Load,
+    /// Bring back the in-game save that a state replaced.
+    Restore,
     Screenshot,
     Status,
     Sound,
@@ -109,10 +111,11 @@ enum Pause {
 }
 
 /// The pause menu, in order.
-const PAUSE: [Pause; 17] = [
+const PAUSE: [Pause; 18] = [
     Pause::Resume,
     Pause::Save,
     Pause::Load,
+    Pause::Restore,
     Pause::Cheats,
     Pause::Screenshot,
     Pause::Speed,
@@ -291,6 +294,7 @@ impl App {
                 Pause::Reset => "Reset game".into(),
                 Pause::Save => "Save state...".into(),
                 Pause::Load => "Load state...".into(),
+                Pause::Restore => "Restore save".into(),
                 Pause::Screenshot => "Screenshot".into(),
                 Pause::Status => format!("Status bar: {}", on_off(self.cfg.status)),
                 Pause::Sound => format!("Sound: {}", on_off(self.cfg.sound)),
@@ -465,6 +469,26 @@ impl App {
         self.screen = Screen::Slots { save };
     }
 
+    /// Where the in-game save goes that a state replaces.
+    fn replaced_save(&self) -> Option<PathBuf> {
+        let rom = self.rom_path.as_ref()?;
+        Some(file_for(&self.home, "saves", rom, ".sav.replaced"))
+    }
+
+    fn restore_save(&mut self) {
+        let aside = self.replaced_save();
+        if let (Some(m), Some(aside)) = (&mut self.machine, aside) {
+            match m.swap_backup(&aside) {
+                Ok(()) => {
+                    self.rewind.clear();
+                    self.resume();
+                    self.say("The other save is back. Game reset");
+                }
+                Err(e) => self.say(e),
+            }
+        }
+    }
+
     fn save_slot(&mut self, slot: usize) -> Result<(), String> {
         let m = self.machine.as_ref().ok_or("no game loaded")?;
         let path = self.slot_path(slot).ok_or("no ROM path")?;
@@ -479,8 +503,9 @@ impl App {
             }
             r => r.map_err(|e| format!("{}: {e}", path.display()))?,
         };
+        let aside = self.replaced_save().ok_or("no ROM path")?;
         let m = self.machine.as_mut().ok_or("no game loaded")?;
-        m.load(&data)?;
+        m.load_keeping(&data, &aside)?;
         m.set_clock(local_time());
         self.rewind.clear();
         Ok(())
@@ -683,6 +708,7 @@ impl App {
             }
             Pause::Save => self.refresh_slots(true),
             Pause::Load => self.refresh_slots(false),
+            Pause::Restore => self.restore_save(),
             Pause::Screenshot => self.screenshot(),
             Pause::Status => {
                 self.cfg.status = !self.cfg.status;
@@ -1586,6 +1612,26 @@ mod tests {
         app.screenshot();
         let shot = |n| app.home.join(format!("screens/a.b.nds-{n}.png")).exists();
         assert!(shot(0) && shot(1));
+    }
+
+    #[test]
+    fn a_save_replaced_by_a_slot_comes_back_from_the_menu() {
+        let (dir, _, mut app) = fixture("replaced.nds");
+        app.key(UiKey::Escape);
+        choose(&mut app, Pause::Restore);
+        assert!(matches!(app.screen, Screen::Paused) && !app.message.is_empty());
+        game(&mut app).change_backup(&[1; 512]);
+        app.save_slot(1).unwrap();
+        game(&mut app).change_backup(&[2; 512]);
+        app.load_slot(1).unwrap();
+        assert_eq!(game(&mut app).backup(), [1; 512]);
+        choose(&mut app, Pause::Restore);
+        assert!(matches!(app.screen, Screen::Running));
+        assert_eq!(game(&mut app).backup(), [2; 512]);
+        app.leave_game().unwrap();
+        let file = |name: &str| std::fs::read(dir.0.join("saves").join(name)).unwrap();
+        assert_eq!(file("replaced.nds.sav"), [2; 512]);
+        assert_eq!(file("replaced.nds.sav.replaced"), [1; 512]);
     }
 
     #[test]

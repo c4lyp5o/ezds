@@ -114,7 +114,8 @@ version in it, `EZDS10`, and the ROM's CRC-32. A broken state changes nothing:
 back to `EZDS03` load, with defaults for what they do not have.
 
 The save chip is in a state, so loading one brings the in-game save of that
-moment back. States from before `EZDS07` leave the save as it is.
+moment back. States from before `EZDS07` leave the save as it is. The save that
+is replaced is kept beside the save file, and "Restore save" changes the two.
 
 A state is the same with and without acceleration, except for the picture that
 is stored in it.
@@ -131,6 +132,7 @@ whole. Each older one is the bytes in which it differs from the next.
 | Drawing on a thread of its own | It takes the drawing off the processors' time without changing the result |
 | Software drawing by default | It gives the same bytes on each computer, and needs no driver |
 | Captures always from the software drawing | Games run the same with every setting |
+| A state brings its save back | A game may keep two saves and take the one with the higher count. After an old state, its next save could lose against a newer one on the chip |
 | Caches are not modelled | Main memory is as fast as the ARM9's own instead. See [timing notes](notes/timing.md) |
 | The default build has no window | Tests and scripts need no GUI libraries |
 

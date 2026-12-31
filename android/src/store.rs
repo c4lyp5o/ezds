@@ -37,6 +37,11 @@ impl Store {
         self.named("saves", rom, "sav")
     }
 
+    /// The save that a state replaced last.
+    pub fn replaced(&self, rom: &Path) -> PathBuf {
+        self.named("saves", rom, "sav.replaced")
+    }
+
     /// The cheat codes.
     pub fn cheats(&self, rom: &Path) -> PathBuf {
         self.named("cheats", rom, "txt")

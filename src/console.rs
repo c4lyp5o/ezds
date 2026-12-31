@@ -338,6 +338,38 @@ impl Console {
         }
         Ok(())
     }
+    /// [`Self::load`] a state the player chose. It brings its own save, so one
+    /// that it replaces goes to the file `aside` first.
+    pub fn load_keeping(&mut self, state: &[u8], aside: &std::path::Path) -> Result<(), String> {
+        let before = self.save();
+        let save = self.backup().to_vec();
+        self.load(state)?;
+        // A chip nobody wrote to is no loss, and must not push out one that is.
+        let blank = save.iter().all(|&b| b == 0xff);
+        if !blank && save != self.backup() {
+            crate::ui::config::write_file(aside, &save).map_err(|e| {
+                let undone = self.load(&before).err().unwrap_or_default();
+                format!("{}: {e}{undone}", aside.display())
+            })?;
+        }
+        Ok(())
+    }
+    /// Change places between the save and the one in `aside`, and start again:
+    /// games read their save when they start.
+    pub fn swap_backup(&mut self, aside: &std::path::Path) -> Result<(), String> {
+        let say = |e: std::io::Error| format!("{}: {e}", aside.display());
+        let other = match std::fs::read(aside) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err("No state has replaced a save".into());
+            }
+            r => r.map_err(say)?,
+        };
+        // Is it a save at all?
+        crate::backup::Backup::default().insert(&other)?;
+        crate::ui::config::write_file(aside, self.backup()).map_err(say)?;
+        self.change_backup(&other);
+        self.reset()
+    }
     pub fn save(&self) -> Vec<u8> {
         let mut w = Writer::new();
         w.bytes(b"EZDS10");
@@ -609,6 +641,42 @@ mod tests {
         assert_eq!(c.backup(), [7; 512]);
         c.run_frame();
         assert_eq!(Bus(&mut c.mem, 0).load32(0x0210_0010), 0x63);
+    }
+
+    #[test]
+    fn a_save_that_a_state_replaces_can_be_brought_back() {
+        let dir = std::env::temp_dir().join(format!("ezds-replaced-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let aside = dir.join("game.sav.replaced");
+        let mut c = Console::from_rom(counting_rom()).unwrap();
+        assert!(c.swap_backup(&aside).is_err(), "nothing was replaced");
+        c.change_backup(&[1; 512]);
+        let old = c.save();
+        // The same save, or a blank chip: nothing is lost.
+        c.load_keeping(&old, &aside).unwrap();
+        c.change_backup(&[0xff; 512]);
+        c.load_keeping(&old, &aside).unwrap();
+        assert!(!aside.exists());
+        c.change_backup(&[2; 512]);
+        c.load_keeping(&old, &aside).unwrap();
+        assert_eq!(c.backup(), [1; 512]);
+        // Loading it once more does not push the kept one out.
+        c.load_keeping(&old, &aside).unwrap();
+        c.run_frame();
+        c.swap_backup(&aside).unwrap();
+        assert_eq!((c.backup(), c.frame().number), (&[2; 512][..], 0));
+        assert!(c.mem.backup.changed(), "it goes to the save file");
+        c.swap_backup(&aside).unwrap();
+        assert_eq!(c.backup(), [1; 512], "and back again");
+        // Where it cannot be kept, the state is not loaded.
+        c.change_backup(&[3; 512]);
+        c.run_frame();
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::write(&dir, b"").unwrap();
+        let before = c.save();
+        assert!(c.load_keeping(&old, &aside).is_err());
+        assert!(c.save() == before);
+        std::fs::remove_file(&dir).unwrap();
     }
 
     #[test]

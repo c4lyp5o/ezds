@@ -14,7 +14,7 @@ Guidance for AI coding agents working on ezds, one of the ez* apps. Humans:
 
 ## Branches and releases
 
-- ezds is not in git yet. Once it is, it works as its siblings do:
+- The repository is local so far: there is no remote.
 - `development` is the integration branch; `master` is released code. Branch from `development` (`feat/…`, `fix/…`, `chore/…`). There is no `main`, `dev` or `staging`.
 - Conventional Commits (`fix(ppu): …`) with a body that says why. User-visible changes get a line under `## [Unreleased]` in `CHANGELOG.md`.
 - Release (only with the owner's OK): the steps in [DEVELOPER.md](DEVELOPER.md#release). The version lives in `Cargo.toml`.
@@ -35,7 +35,7 @@ Guidance for AI coding agents working on ezds, one of the ez* apps. Humans:
 - Runs repeat exactly: the same inputs give the same bytes. A speed change must leave save states byte-identical with the old build, in several games.
 - Drawing is on a thread of its own with its own copy of video memory. The console must send it whatever changes, or the picture is wrong.
 - When a field in a save state changes, raise the version in `src/console.rs` and keep reading the older ones (back to `EZDS03`).
-- A state holds the in-game save, so loading one brings the old save back. The README warns about it. In ezps loading a state never does this; don't change it here without the owner.
+- A state holds the in-game save, so loading one brings the old save back, unlike in ezps. The front ends must use `Console::load_keeping`, which keeps the save that is replaced for "Restore save".
 - Acceleration (`accel`, `hard`): software drawing is the default and the reference. What a program can read back always comes from `raster`. The test in `hard.rs` prints "skipped" and passes on a computer without OpenGL: that is not a pass.
 - The front ends (command line, window, Android) talk to `Console` (`src/console.rs`).
 - `android/` is its own Cargo workspace. `android/src/app.rs` has no Android in it, so test there.

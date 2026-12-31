@@ -211,9 +211,17 @@ speed. How fast it really gets depends on the game and your device.
 - **Leaving Android keeps your place.** Next time, the game starts where you
   were.
 
-> **Loading a state also brings back the in-game save of that moment.** What
-> you saved in the game after it is gone. Rewinding past an in-game save undoes
-> it too.
+### Get an in-game save back
+
+Loading a state also brings back the in-game save of that moment. ezds keeps
+the newer save it replaces. To get it back:
+
+1. Open the menu.
+2. Choose **Restore save**.
+
+You should see the game start again, with the newer save. The two saves change
+places, so choose it once more to go back. ezds keeps only the last save that a
+state replaced. Rewinding past an in-game save undoes that save for good.
 
 ## Use cheat codes
 
@@ -270,7 +278,7 @@ example `game.nds`.
 
 | File | Where |
 | --- | --- |
-| In-game saves | `saves/<game>.sav` |
+| In-game saves | `saves/<game>.sav`, and `<game>.sav.replaced` for one that a state replaced |
 | Save states | `states/<game>.1.state` to `<game>.4.state` |
 | Cheats | `cheats/<game>.cheats`, a text file with one cheat per line |
 | Screenshots | `screens/<game>-0.png` and up |
@@ -297,10 +305,11 @@ them.
 | The game stops at a black screen | The game does not run yet. |
 | Gamepad does nothing on Windows | Switch it to its Xbox (XInput) mode. |
 | The microphone does nothing | ezds has none yet: games hear silence. |
-| *No acceleration: …* | Your graphics chip or its driver cannot do this. The game goes on without. |
+| *No acceleration: …* | Your graphics chip or its driver cannot do this, or draws it wrong. The game goes on without. |
 | Something is drawn wrong with acceleration | Set **Acceleration** to **off**. |
 | A picture filter does nothing | Set **Acceleration** to **off**. On a computer, choose a larger **Window size** too. |
 | *wrong game or state version* | The state is from another game or another version of ezds. Load your in-game save. |
+| An in-game save is gone after **Load state** | [Get it back](#get-an-in-game-save-back). |
 | *Not a code* | A code is made of pairs of eight digits from 0-9 and A-F. Check for an O in place of a 0, and for a missing line. |
 | A cheat does nothing | The code is for another version of the game, or it only counts from the start: choose **Reset game**. |
 | *Game save not written* | The disk is full, or ezds cannot write to [its folder](#where-your-files-are). Make room, then save in the game again. |

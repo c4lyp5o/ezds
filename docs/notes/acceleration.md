@@ -26,10 +26,22 @@ Kart DS, Super Mario 64 DS and Phantom Hourglass.
   of a capture by their place in video memory, so both screens stay fine. They are
   dropped when the program writes something else there.
 
+## When a driver draws wrong
+
+Some drivers report no error and draw something else. On the Android emulator the
+3D was gone: its driver numbers a shader's outputs in the order they are first set,
+not as `layout(location)` says. So the shaders set them in that order. And
+`Fine::draws_right` draws a small scene with the chip and with the software when
+acceleration starts. If more than 5 in 100 pixels differ, ezds says "the graphics
+chip draws wrong" and stays with the software.
+
 ## How it differs from the software
 
 - Several translucent surfaces over an empty pixel are mixed by weight. The
   console takes the first one whole. There is no stencil bit left for this.
+- The console drops the rest of a whole color each time it blends. The shaders count
+  how often, and take half of one off for each. Without that the title of Super Mario
+  64 DS had a background one step too bright. A color can still be off by one step.
 - Outlines are found before translucent polygons are drawn.
 - "Equal depth" also takes what is nearer.
 - A capture that is narrow or mixed with an older picture, and a 3D layer with a
@@ -59,6 +71,9 @@ layers for a whole line at once. Advance Wars went from 5.4 to 4.8 ms and FFTA2
 from 4.3 to 3.8 on the desktop used for the [speed notes](speed.md).
 
 ## Testing
+
+`cargo ndk -t x86_64 test --lib --no-run --features android` builds the test for the
+Android emulator. Push it to `/data/local/tmp` and run it from `adb shell`.
 
 An SSH session on Windows gets no graphics driver, only OpenGL 1.1. Run the test
 as a scheduled task of the user who is logged in. On Linux without EGL, unpack the

@@ -4,7 +4,10 @@
 //!
 //! It only makes the picture. What a program can read back, a display capture,
 //! always comes from [`crate::raster`], so games run the same with it.
-use crate::{gx::Polygon, raster::Pixel};
+use crate::{
+    gx::{Corner, Polygon},
+    raster::{HEIGHT, Pixel, Raster, WIDTH},
+};
 
 /// How many times finer it can draw, each way. 0 is off.
 pub const SCALES: [u32; 3] = [0, 2, 4];
@@ -47,13 +50,74 @@ impl Fine {
     pub fn new(scale: u32) -> Result<Self, String> {
         let renderer = open(scale)?;
         let scale = scale as usize;
-        let pixels =
-            vec![Pixel::default(); crate::raster::WIDTH * crate::raster::HEIGHT * scale * scale];
-        Ok(Self {
+        let pixels = vec![Pixel::default(); WIDTH * HEIGHT * scale * scale];
+        let mut fine = Self {
             renderer,
             scale,
             pixels,
-        })
+        };
+        if !fine.draws_right() {
+            return Err("the graphics chip draws wrong".into());
+        }
+        fine.pixels.fill(Pixel::default());
+        Ok(fine)
+    }
+
+    /// Whether a small picture comes out as the software draws it. Some drivers
+    /// take everything and report no error, but draw something else.
+    fn draws_right(&mut self) -> bool {
+        let mut raster = Raster::default();
+        for (i, v) in raster.images.iter_mut().enumerate() {
+            *v = (i / 5 * 7) as u8;
+        }
+        for (i, v) in raster.palettes.iter_mut().enumerate() {
+            *v = (i * 11) as u8;
+        }
+        let mut io = vec![0; 0x400];
+        // Textures, blending and outlines, before a solid color.
+        io[0x60] = 1 | 8 | 32;
+        io[0x330..0x340].copy_from_slice(&[0xe0, 3, 0x1f, 0].repeat(4));
+        io[0x350..0x356].copy_from_slice(&[0x33, 0x22, 31, 63, 0xff, 0x7f]);
+        let rectangle = |attr: u32, texture: u32, [x, y, z]: [i32; 3], color: [i32; 3]| Polygon {
+            attr,
+            texture,
+            palette: 0,
+            corners: [[0, 0], [0, 90], [120, 90], [120, 0]]
+                .map(|[dx, dy]| Corner {
+                    x: x + dx,
+                    y: y + dy,
+                    fine: [(x + dx) * 16, (y + dy) * 16],
+                    z: z * 0x20_0000,
+                    w: 0x1000,
+                    color,
+                    // Just inside a texel, so that finer dots are in it too.
+                    texture: [dx * 16 + 2, dy * 16 + 2],
+                })
+                .into(),
+        };
+        let solid = 31 << 16;
+        let polygons = [
+            rectangle(solid | 1 << 24, 0, [10, 10, 2], [60, 20, 5]),
+            // Sixteen colors, 64 by 64, over and over.
+            rectangle(solid | 9 << 24, 0x0db3_0000, [90, 60, 1], [63, 63, 63]),
+            rectangle(12 << 16 | 2 << 24, 0, [60, 90, 0], [5, 50, 60]),
+        ];
+        raster.draw(&io, &polygons, 0);
+        self.draw(&Work {
+            io: &io,
+            images: &raster.images,
+            palettes: &raster.palettes,
+            polygons: &polygons,
+            mode: 0,
+        });
+        let mut out = vec![Pixel::default(); WIDTH * HEIGHT];
+        self.reduce(&mut out);
+        let same = |(a, b): &(&Pixel, &Pixel)| {
+            let mut parts = a.color.iter().zip(&b.color);
+            parts.all(|(a, b)| a.abs_diff(*b) <= 3) && a.alpha.abs_diff(b.alpha) <= 1
+        };
+        // Edges may be a little different.
+        raster.pixels.iter().zip(&out).filter(same).count() >= out.len() / 100 * 95
     }
 
     /// One that draws nothing.
@@ -66,10 +130,7 @@ impl Fine {
         Self {
             renderer: Box::new(Nothing),
             scale,
-            pixels: vec![
-                Pixel::default();
-                crate::raster::WIDTH * crate::raster::HEIGHT * scale * scale
-            ],
+            pixels: vec![Pixel::default(); WIDTH * HEIGHT * scale * scale],
         }
     }
 
@@ -80,7 +141,7 @@ impl Fine {
     /// The picture at the console's own size: the dot in the middle of each
     /// pixel.
     pub fn reduce(&self, out: &mut [Pixel]) {
-        let (s, w) = (self.scale, crate::raster::WIDTH);
+        let (s, w) = (self.scale, WIDTH);
         for (y, row) in out.chunks_exact_mut(w).enumerate() {
             let line = &self.pixels[(y * s + s / 2) * w * s..][..w * s];
             for (to, dots) in row.iter_mut().zip(line.chunks_exact(s)) {
@@ -151,4 +212,39 @@ fn the_setting_goes_round() {
     (0..3).for_each(|_| seen.push(next(*seen.last().unwrap())));
     assert_eq!(seen, [0, 2, 4, 0]);
     assert_eq!(label(4), "Acceleration: 4x");
+}
+
+/// The software in place of a graphics chip, with a fault.
+#[test]
+fn a_chip_that_draws_wrong_is_noticed() {
+    struct Chip(Raster, fn(Pixel) -> Pixel);
+    impl Renderer for Chip {
+        fn draw(&mut self, work: &Work, out: &mut [Pixel]) {
+            self.0.images.copy_from_slice(work.images);
+            self.0.palettes.copy_from_slice(work.palettes);
+            self.0.draw(work.io, work.polygons, work.mode);
+            for (i, to) in out.iter_mut().enumerate() {
+                let (x, y) = (i % (WIDTH * 2), i / (WIDTH * 2));
+                *to = self.1(self.0.pixels[y / 2 * WIDTH + x / 2]);
+            }
+        }
+    }
+    let works = |fault| {
+        let mut fine = Fine::blank(2);
+        fine.renderer = Box::new(Chip(Raster::default(), fault));
+        fine.draws_right()
+    };
+    assert!(works(|p| p));
+    assert!(!works(|_| Pixel::default()), "nothing at all");
+    let [mixed, faint]: [fn(Pixel) -> Pixel; 2] = [
+        |p| Pixel {
+            color: [p.color[2], p.color[1], p.color[0]],
+            ..p
+        },
+        |p| Pixel {
+            alpha: p.alpha / 2,
+            ..p
+        },
+    ];
+    assert!(!works(mixed) && !works(faint));
 }

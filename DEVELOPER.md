@@ -208,7 +208,10 @@ game. The ROM itself is not stored. `Console::load` reads versions back to
 as it was.
 
 The save chip is in a state. Loading one brings the in-game save of that moment
-back, and the front ends write it to the save file.
+back, and the front ends write it to the save file. They load with
+`Console::load_keeping`, which first puts the save that is replaced in
+`<game>.sav.replaced`. `Console::swap_backup` changes the two and starts the
+game again.
 
 ## Which games run
 
@@ -284,8 +287,7 @@ and how to make the scenes again.
 
 ezds has had no release. Do these once, before the first:
 
-1. Make the repository, with a `.gitignore` like ezgb's that also leaves out
-   `*.nds`.
+1. Make the repository on GitHub and push `master` and `development`.
 2. Copy `ci.yml` and `release.yml` from ezps's `.github/workflows` and change
    the names. Set up Android signing with the four secrets named there.
 3. Add the CI badge to `README.md`, and take out the note that there is no

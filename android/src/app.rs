@@ -106,10 +106,11 @@ enum Screen {
 }
 
 /// Pause-menu items, in order.
-const MENU: [&str; 12] = [
+const MENU: [&str; 13] = [
     "Resume",
     "Save state",
     "Load state",
+    "Restore save",
     "Speed",
     "Cheats",
     "Change game",
@@ -179,10 +180,12 @@ pub struct App {
     samples: Vec<i16>,
 }
 
-/// Load a state file. A damaged one leaves the game as it was.
-fn load_state(m: &mut Console, path: &Path) -> Result<(), String> {
+/// Load a state file; the save that it replaces goes to `aside`. A damaged one
+/// leaves the game as it was.
+fn load_state(m: &mut Console, path: &Path, aside: &Path) -> Result<(), String> {
     let bytes = std::fs::read(path).map_err(|_| "No saved state for this game yet")?;
-    m.load(&bytes).map_err(|e| format!("State not loaded: {e}"))
+    m.load_keeping(&bytes, aside)
+        .map_err(|e| format!("State not loaded: {e}"))
 }
 
 /// Rename a save file that cannot be used to the first free `.sav.old1`, 2...
@@ -397,7 +400,8 @@ impl App {
         // A save newer than the place kept: the app was killed since. Going
         // back there would undo what was saved in the game.
         let stale = modified(&save) > modified(&place);
-        if resume && keep && !stale && load_state(&mut m, &place).is_ok() {
+        let aside = self.store.replaced(rom);
+        if resume && keep && !stale && load_state(&mut m, &place, &aside).is_ok() {
             self.toast("Resumed where you left off");
         }
         m.set_clock(local_time());
@@ -935,11 +939,23 @@ impl App {
             }
             Some("Load state") => {
                 if let (Some(m), Some(rom)) = (&mut self.machine, &rom) {
-                    let loaded = load_state(m, &self.store.state(rom));
+                    let loaded = load_state(m, &self.store.state(rom), &self.store.replaced(rom));
                     match loaded {
                         Ok(()) => {
                             m.set_clock(local_time());
                             self.toast("State loaded");
+                        }
+                        Err(e) => self.toast(e),
+                    }
+                }
+                self.play();
+            }
+            Some("Restore save") => {
+                if let (Some(m), Some(rom)) = (&mut self.machine, &rom) {
+                    match m.swap_backup(&self.store.replaced(rom)) {
+                        Ok(()) => {
+                            m.set_clock(local_time());
+                            self.toast("The other save is back. Game reset");
                         }
                         Err(e) => self.toast(e),
                     }
@@ -1463,6 +1479,21 @@ mod tests {
     }
 
     #[test]
+    fn a_save_replaced_by_a_state_comes_back_from_the_menu() {
+        let (_dir, rom, mut app) = playing("replaced", WIDE);
+        game(&mut app).change_backup(&[1; 512]);
+        choose(&mut app, "Save state");
+        game(&mut app).change_backup(&[2; 512]);
+        choose(&mut app, "Load state");
+        assert_eq!(game(&mut app).backup(), [1; 512]);
+        choose(&mut app, "Restore save");
+        assert_eq!(game(&mut app).backup(), [2; 512]);
+        assert!(app.playing());
+        assert!(app.write_save());
+        assert_eq!(save_file(&app, &rom), [2; 512]);
+    }
+
+    #[test]
     fn a_damaged_state_leaves_the_game_alone() {
         let (dir, _, mut app) = playing("damaged", WIDE);
         let mut bytes = game(&mut app).save();
@@ -1471,7 +1502,7 @@ mod tests {
         bytes.truncate(bytes.len() - 5);
         let file = dir.0.join("cut.state");
         std::fs::write(&file, bytes).unwrap();
-        assert!(load_state(game(&mut app), &file).is_err());
+        assert!(load_state(game(&mut app), &file, &dir.0.join("aside")).is_err());
         assert!(game(&mut app).save() == before);
     }
 

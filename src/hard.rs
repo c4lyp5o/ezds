@@ -128,7 +128,8 @@ ivec3 entry(int at) {
 }";
 
 /// The picture's parts: the color with its weight already in, and how much
-/// covers what was there; that weight; the number, and where fog is off.
+/// covers what was there; that weight, and what blending dropped, in 32nds; the
+/// number, and where fog is off.
 const PARTS: &str = "
 layout(location = 0) out vec4 out_color;
 layout(location = 1) out vec4 out_weight;
@@ -196,7 +197,10 @@ ivec4 texel(int format) {
 void main() {
     float depth = by_w ? 1.0 / gl_FragCoord.w / 16777216.0 : gl_FragCoord.z;
     gl_FragDepth = clamp(depth - nearer, 0.0, 1.0);
-    out_color = out_weight = out_about = vec4(0.0);
+    // In this order: the Android emulator numbers them as they are first used.
+    out_color = vec4(0.0);
+    out_weight = vec4(0.0);
+    out_about = vec4(0.0);
     if (only == 0) return;
     int attr = int(v_info.x);
     int mode = attr >> 4 & 3;
@@ -222,7 +226,9 @@ void main() {
     if (alpha <= least_alpha || (only == 1) != (alpha == 31)) discard;
     float covers = float(alpha + 1) / 32.0;
     out_color = vec4(vec3(light) / 63.0, covers);
-    out_weight = vec4(1.0, 0.0, 0.0, covers);
+    // The console drops what is left of a whole color each time it blends.
+    float dropped = only == 2 && (control & 8) != 0 ? 1.0 / 32.0 / covers : 0.0;
+    out_weight = vec4(1.0, dropped, 0.0, covers);
     out_about = vec4(float(attr >> 24 & 63) / 63.0, 0.0, 0.0, (attr & 0x8000) != 0 ? 0.0 : 1.0);
 }";
 
@@ -285,9 +291,12 @@ uniform int density[32];
 void main() {
     ivec2 at = ivec2(gl_FragCoord.xy);
     vec4 c = texelFetch(colors, at, 0);
-    float weight = texelFetch(weights, at, 0).r;
+    vec2 sums = texelFetch(weights, at, 0).rg;
+    float weight = sums.r;
+    // On average half of one, each time. Over nothing it takes the color whole.
+    float dropped = weight > 0.99 ? sums.g * 32.0 * 0.47 : 0.0;
     ivec3 color = rear;
-    if (weight > 0.0) color = ivec3(min(c.rgb / weight, 1.0) * 63.0 + 0.5);
+    if (weight > 0.0) color = ivec3(max(min(c.rgb / weight, 1.0) * 63.0 - dropped, 0.0) + 0.5);
     else if ((control & 0x4000) != 0) {
         // Fog shows the color of what is transparent.
         int from = 0x40000 + behind();
@@ -1026,6 +1035,49 @@ mod tests {
         alpha << 16 | (1 + dice.roll(62)) << 24 | how << 4 | bits
     }
 
+    /// A faint white over black, as over the title of Super Mario 64 DS.
+    #[test]
+    fn blending_drops_fractions_as_the_console_does() {
+        let Ok(mut fine) = Fine::new(2).inspect_err(|e| eprintln!("skipped: {e}")) else {
+            return;
+        };
+        let mut io = vec![0; 0x400];
+        io[0x60] = 8;
+        io[0x352..0x356].copy_from_slice(&[31, 0, 0xff, 0x7f]);
+        let polygons: Vec<_> = (1..=6)
+            .map(|n| {
+                let mut p = rectangle(&mut Dice(1), n << 24 | n << 16, 0);
+                for c in &mut p.corners {
+                    c.color = [63, 40, 9];
+                }
+                p
+            })
+            .collect();
+        let mut raster = Raster::default();
+        // The title's own, then others: eight bits cannot tell each one apart.
+        for (polygons, most) in [
+            (&polygons[..1], 0),
+            (&polygons[2..3], 1),
+            (&polygons[..], 1),
+        ] {
+            raster.draw(&io, polygons, 1);
+            fine.draw(&Work {
+                io: &io,
+                images: &raster.images,
+                palettes: &raster.palettes,
+                polygons,
+                mode: 1,
+            });
+            let mut out = vec![Pixel::default(); WIDTH * HEIGHT];
+            fine.reduce(&mut out);
+            assert!(raster.pixels.iter().any(|p| p.color != [0; 3]));
+            for (a, b) in raster.pixels.iter().zip(&out) {
+                let far = std::array::from_fn::<_, 3, _>(|i| a.color[i].abs_diff(b.color[i]));
+                assert!(far.iter().all(|&d| d <= most), "{a:?} {b:?}");
+            }
+        }
+    }
+
     #[test]
     fn the_graphics_chip_draws_what_the_software_does() {
         let texture = |dice: &mut Dice, format: u32| {
@@ -1075,6 +1127,10 @@ mod tests {
             found.push((name.into(), difference(control, plain(solid, how))));
         }
         eprintln!("{found:?}");
+        // Starting it compares a picture, too.
+        if Fine::new(2).is_ok() {
+            assert!(Fine::new(4).is_ok());
+        }
         for (name, other) in found {
             assert!(other.is_none_or(|n| n <= 10), "{name}: {other:?} of 1000");
         }
