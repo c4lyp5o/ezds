@@ -286,14 +286,10 @@ impl Scene {
     }
 }
 
-/// Text on the canvas is this many times the font's size.
+/// Text on the canvas is this many times the font's size: as large as in the
+/// other ez apps.
 pub fn text_scale(l: &Layout) -> usize {
     (l.unit * 2.0).round().max(1.0) as usize
-}
-
-/// The same for menus, whose lines a finger has to hit.
-pub fn menu_scale(l: &Layout) -> usize {
-    (l.unit * 3.0).round().max(1.0) as usize
 }
 
 /// A line that is shown for a few seconds.

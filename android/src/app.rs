@@ -106,7 +106,7 @@ enum Screen {
 }
 
 /// Pause-menu items, in order.
-const MENU: [&str; 13] = [
+const MENU: [&str; 14] = [
     "Resume",
     "Save state",
     "Load state",
@@ -120,6 +120,7 @@ const MENU: [&str; 13] = [
     "Filter",
     "Sound",
     "How to play",
+    "Remove game",
 ];
 
 /// The first-play card, also under "How to play" in the menu.
@@ -147,6 +148,8 @@ pub struct App {
     menu: Menu,
     cheats: Cheats,
     cheat_menu: Menu,
+    /// "Remove game" was chosen once: the next time it is meant.
+    removing: bool,
     library: Menu,
     library_roms: Vec<PathBuf>,
     /// Canvas rows under the status bar or the camera.
@@ -224,6 +227,7 @@ impl App {
             menu: Menu::new("Paused", Vec::new()),
             cheats: Cheats::default(),
             cheat_menu: Menu::new("Cheats", Vec::new()),
+            removing: false,
             library: Menu::new("Games", Vec::new()),
             library_roms: Vec::new(),
             top: 0,
@@ -330,6 +334,7 @@ impl App {
                 "Wide view" => format!("Wide view: {}", self.settings.view.label()),
                 "Sound" => sound_label(self.settings.sound),
                 "Speed" => format!("Speed: {}", speed_label(self.speed)),
+                "Remove game" if self.removing => "Really remove it?".into(),
                 other => other.to_string(),
             })
             .collect();
@@ -664,7 +669,7 @@ impl App {
             Screen::Cheats => &mut self.cheat_menu,
             _ => &mut self.library,
         };
-        let row = draw::line_height(overlay::menu_scale(&self.layout)) as f32;
+        let row = draw::line_height(overlay::text_scale(&self.layout)) as f32;
         let event = match t {
             Touch::Down { id, x, y } => {
                 self.drag = Some((id, y, y));
@@ -866,6 +871,7 @@ impl App {
         self.fingers.clear();
         self.keys = 0;
         self.menu.selected = 0;
+        self.removing = false;
         self.refresh_menu();
         self.screen = Screen::Menu;
     }
@@ -924,8 +930,33 @@ impl App {
         MENU.get(i).copied()
     }
 
+    fn show_library(&mut self) {
+        self.refresh_library();
+        self.library.selected = 0;
+        self.screen = Screen::Library;
+    }
+
+    /// Delete the app's copy of the running game. Its saves stay.
+    fn remove_game(&mut self) {
+        self.removing = false;
+        // A save that cannot be written now would be lost with the game.
+        let Some(rom) = self.settings.rom.clone().filter(|_| self.keep_place()) else {
+            return self.refresh_menu();
+        };
+        if let Err(e) = std::fs::remove_file(&rom) {
+            self.toast(format!("Not removed: {e}"));
+            return self.refresh_menu();
+        }
+        self.machine = None;
+        self.behind = None;
+        self.settings.rom = None;
+        self.save_settings();
+        self.show_library();
+    }
+
     fn menu_item(&mut self, i: usize) {
         let rom = self.settings.rom.clone();
+        let sure = std::mem::replace(&mut self.removing, Self::item(i) == Some("Remove game"));
         match Self::item(i) {
             Some("Resume") => self.play(),
             Some("Save state") => {
@@ -983,11 +1014,12 @@ impl App {
                 }
                 self.play();
             }
-            Some("Change game") => {
-                self.refresh_library();
-                self.library.selected = 0;
-                self.screen = Screen::Library;
+            Some("Change game") => self.show_library(),
+            Some("Remove game") if !sure => {
+                self.toast("Your saves stay. Tap again to remove it");
+                self.refresh_menu();
             }
+            Some("Remove game") => self.remove_game(),
             Some("Filter") => {
                 self.settings.filter = self.settings.filter.next();
                 self.behind = None;
@@ -1055,12 +1087,11 @@ impl App {
 
     /// Everything but a running game, `canvas()` pixels.
     pub fn draw(&mut self) -> &Framebuffer {
-        let (scale, ch) = (overlay::menu_scale(&self.layout), self.layout.canvas.1);
+        let (scale, ch) = (overlay::text_scale(&self.layout), self.layout.canvas.1);
         let game = self.screen != Screen::Library && self.draw_behind();
         let rows = (ch.saturating_sub(40 * scale) / draw::line_height(scale)).clamp(3, 20);
         match self.screen {
             Screen::Playing => {
-                let scale = overlay::text_scale(&self.layout);
                 let lines = TIPS.iter().copied().chain(["Tap to play"]);
                 let mut card = Menu::new("How to play", lines.map(String::from).collect());
                 card.highlight = false;
@@ -1108,7 +1139,7 @@ impl App {
     }
 
     fn draw_library(&mut self) {
-        let ((cw, ch), scale) = (self.layout.canvas, overlay::menu_scale(&self.layout));
+        let ((cw, ch), scale) = (self.layout.canvas, overlay::text_scale(&self.layout));
         self.fb.clear(color::BG);
         let mut centred = |y: usize, text: &str, rgb, scale| {
             let x = cw.saturating_sub(draw::text_width(text, scale)) / 2;
@@ -1491,6 +1522,37 @@ mod tests {
         assert!(app.playing());
         assert!(app.write_save());
         assert_eq!(save_file(&app, &rom), [2; 512]);
+    }
+
+    #[test]
+    fn a_game_is_removed_only_when_asked_twice() {
+        let (dir, rom, mut app) = playing("remove", WIDE);
+        game(&mut app).change_backup(&[7; 512]);
+        let tap = |app: &mut App, item| {
+            app.menu_item(MENU.iter().position(|&m| m == item).unwrap());
+        };
+        app.open_menu();
+        tap(&mut app, "Remove game");
+        tap(&mut app, "Sound");
+        tap(&mut app, "Remove game");
+        app.open_menu();
+        tap(&mut app, "Remove game");
+        assert!(rom.exists() && app.machine.is_some());
+        tap(&mut app, "Remove game");
+        assert!(!rom.exists() && app.machine.is_none());
+        assert_eq!(app.screen, Screen::Library);
+        assert!(app.library_roms.is_empty());
+        assert_eq!(save_file(&app, &rom), [7; 512], "the saves stay");
+        assert_eq!(Store::new(dir.0.clone()).load_settings().rom, None);
+    }
+
+    /// The canvas has twice the pixels of the other ez apps', whose text is 2.
+    #[test]
+    fn menus_are_as_large_as_in_the_other_ez_apps() {
+        for canvas in [WIDE, TALL] {
+            let l = Layout::new(canvas.0, canvas.1, 0, View::default());
+            assert_eq!(overlay::text_scale(&l), 4);
+        }
     }
 
     #[test]

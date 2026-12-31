@@ -28,6 +28,7 @@ Android, written from scratch.
 - In-game saves are written within seconds. Save states freeze a game at any
   moment: four slots a game on computers, one on Android.
 - **Restore save** brings back an in-game save that a save state replaced.
+- **Remove game** on Android deletes a game from the phone and keeps its saves.
 - Cheats: Action Replay DS codes, with a list for each game.
 - Speed x2, x4 and x8. On computers, hold Tab for full speed and R to rewind up
   to 15 seconds.
@@ -52,4 +53,3 @@ Android, written from scratch.
 - The microphone, closing the lid, Wi-Fi and the slot for Game Boy Advance
   games.
 - Sprite mosaic and the console's own edge smoothing.
-- Removing a single game on Android.

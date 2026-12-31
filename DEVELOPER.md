@@ -256,7 +256,6 @@ modelled, so its timing is partly a guess.
 - No DSi games. No `.7z` files.
 - Acceleration has not been tried on a phone, and there is none on macOS.
 - ezds has not been built on macOS or Linux arm64.
-- Android cannot remove a single game.
 
 ## Speed
 

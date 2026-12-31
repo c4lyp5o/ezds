@@ -121,8 +121,8 @@ On Android:
 You should see the game start. ezds remembers it, so next time it is in the
 list.
 
-Android keeps its own copy, so a game takes its full size on your phone. ezds
-cannot remove a single game yet.
+Android keeps its own copy, so a game takes its full size on your phone. To get
+the space back, open the menu and choose **Remove game**. Your saves stay.
 
 Not working? See [Not working?](#not-working)
 
