@@ -265,7 +265,8 @@ modelled, so its timing is partly a guess.
   which works.
 - No DSi games. No `.7z` files.
 - Acceleration has been tried on one phone, and there is none on macOS.
-- ezds has not been built on macOS or Linux arm64.
+- On macOS and Linux arm64 ezds builds and passes its tests, but nobody has
+  played a game there yet.
 
 ## Speed
 
