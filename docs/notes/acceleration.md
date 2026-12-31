@@ -67,7 +67,7 @@ without testing anything where there is no OpenGL, and print "skipped" then
 
 ## Speed
 
-Milliseconds a frame on media-server (i7-9700, Intel UHD 630):
+Milliseconds a frame on an i7-9700 with its Intel UHD 630:
 
 | Scene | Off | 2x | 4x |
 | --- | --- | --- | --- |

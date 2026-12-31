@@ -2,15 +2,18 @@
 
 ## [Unreleased]
 
-The first release will be a Nintendo DS emulator for Windows, Linux, macOS and
-Android, written from scratch.
+## [1.0.0] - 2026-12-31
+
+First release: a Nintendo DS emulator for Windows, Linux, macOS and Android,
+written from scratch.
 
 ### Games
 
 - `.nds` files, or a `.zip` with one inside. No BIOS or firmware file is needed.
 - In-game saves on EEPROM, FRAM and flash chips.
 - The console's clock follows your computer's or phone's.
-- Few games were tried.
+- Mario Kart DS, New Super Mario Bros. and Super Mario 64 DS were played on a
+  phone. Few others were tried.
   [DEVELOPER.md](https://github.com/c4lyp5o/ezds/blob/master/DEVELOPER.md#which-games-run)
   has the details.
 

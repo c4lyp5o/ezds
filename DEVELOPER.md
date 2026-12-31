@@ -230,7 +230,7 @@ but few have been tried.
 | --- | --- |
 | Mario Kart DS | Races, on a phone at full speed. Its sound is good there |
 | New Super Mario Bros. | World 1-1 cleared, and World 1-2 starts. Full speed on a phone, also at 4x |
-| Super Mario 64 DS | The opening film, then walking outside the castle. No star yet |
+| Super Mario 64 DS | The opening film, then walking outside the castle. No star yet. Full speed on a phone, also at 4x |
 | Advance Wars: Dual Strike | Mission 1 won: fights, enemy turns, capturing a city |
 | Final Fantasy Tactics A2 | The story, then many turns of the first battle, with magic. Not won |
 | Mario Party DS | Title screen, and it created its save |
@@ -294,16 +294,10 @@ and how to make the scenes again.
 
 ## Release
 
-ezds has had no release. Do these once, before the first:
+The four secrets named in `.github/workflows/release.yml` hold the key that
+signs the APK. Keep that key: without it no APK installs over the last one.
 
-1. Make the repository on GitHub and push `master` and `development`.
-2. Set up Android signing with the four secrets named in
-   `.github/workflows/release.yml`. Without them each APK gets a key of its own,
-   and none installs over another.
-3. Add the CI badge to `README.md`, and take out the note that there is no
-   release.
-
-Then, for each release:
+For each release:
 
 1. Set the new version in `Cargo.toml` and `android/Cargo.toml`, then refresh
    the lockfiles:

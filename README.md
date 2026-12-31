@@ -4,13 +4,12 @@ ezds plays Nintendo DS games on your computer or Android phone. It is one small
 program with nothing else to install, and it needs no BIOS or firmware files.
 You bring the games: ezds does not come with any.
 
+[![CI](https://github.com/c4lyp5o/ezds/actions/workflows/ci.yml/badge.svg)](https://github.com/c4lyp5o/ezds/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-> **There is no release yet.** The downloads below come with the first one.
-> Until then, [build ezds from source](DEVELOPER.md#build-from-source).
-
-> **Few games have been tried yet.** Mario Kart DS plays well on a phone. Expect
-> some others that do not start or show faults. See
+> **Few games have been tried yet.** Mario Kart DS, New Super Mario Bros. and
+> Super Mario 64 DS play well on a phone, though none was played to the end.
+> Expect some others that do not start or show faults. See
 > [which games run](DEVELOPER.md#which-games-run).
 
 ## What it does

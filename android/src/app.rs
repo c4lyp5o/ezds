@@ -138,12 +138,13 @@ const MENU: [&str; 15] = [
 ];
 
 /// The first-play card, also under "How to play" in the menu.
-const TIPS: [&str; 8] = [
+const TIPS: [&str; 9] = [
     "Buttons: tap or hold them",
     "Touch screen: use your finger",
     "VIEW, sideways: move the screens",
     ">>: speed up (x2, x4, x8)",
     "MENU: save, load, change game",
+    "BLOW: shows if a game listens",
     "A gamepad works too.",
     "Your place is kept when you leave.",
     "",
@@ -1249,14 +1250,19 @@ impl App {
             if cw > ch {
                 6 * scale
             } else {
-                self.top + 20 * scale
+                self.top + 28 * scale
             },
             "ezds",
             color::ACCENT,
             big,
         );
         if cw <= ch {
-            y = centred(y, "Nintendo DS emulator", color::DIM, scale);
+            y = centred(
+                y,
+                concat!("Nintendo DS emulator ", env!("CARGO_PKG_VERSION")),
+                color::DIM,
+                scale,
+            );
         }
         if self.library_roms.is_empty() {
             y += 8 * scale;

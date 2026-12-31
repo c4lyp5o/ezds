@@ -13,7 +13,6 @@ Guidance for AI coding agents working on ezds, one of the ez* apps. Humans:
 
 ## Branches and releases
 
-- The repository is local so far: there is no remote.
 - `development` is the integration branch; `master` is released code. Branch from `development` (`feat/…`, `fix/…`, `chore/…`). There is no `main`, `dev` or `staging`.
 - Conventional Commits (`fix(ppu): …`) with a body that says why. User-visible changes get a line under `## [Unreleased]` in `CHANGELOG.md`.
 - Release (only with the owner's OK): the steps in [DEVELOPER.md](DEVELOPER.md#release). The version lives in `Cargo.toml`.
