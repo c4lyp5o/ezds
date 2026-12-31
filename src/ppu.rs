@@ -110,8 +110,11 @@ pub fn line(m: &mut Scene, picture: &mut Picture, y: usize) {
                     *pixel = show(color);
                 }
             }
-            // Pictures sent straight from main memory are not supported.
-            _ => row.fill(0),
+            _ => {
+                for (pixel, &color) in row.iter_mut().zip(m.sent.iter()) {
+                    *pixel = show(color);
+                }
+            }
         }
         if let Some(out) = fine {
             match (&mixer, mode) {
@@ -263,7 +266,7 @@ impl Scene {
                     color | OPAQUE
                 };
                 let b = if control & 1 << 25 != 0 {
-                    0
+                    self.sent[x]
                 } else {
                     word(&self.vram, from * 0x20000 + (read + x * 2) % 0x20000)
                 };
@@ -794,7 +797,15 @@ impl Engine<'_> {
         };
         let regs = 0x20 + (layer - 2) * 16;
         let step = [0, 4].map(|at| i32::from(word(self.regs, regs + at) as i16));
-        let [mut u, mut v] = self.m.affine[self.index][layer - 2];
+        let mut start = self.m.affine[self.index][layer - 2];
+        if control & 64 != 0 {
+            // Back to the first line of the block.
+            let back = (self.y % (usize::from(self.regs[0x4c] >> 4) + 1)) as i32;
+            for (axis, v) in start.iter_mut().enumerate() {
+                *v -= back * i32::from(word(self.regs, regs + 2 + axis * 4) as i16);
+            }
+        }
+        let [mut u, mut v] = start;
         for to in out.iter_mut() {
             let (mut x, mut y) = (u >> 8, v >> 8);
             u = u.wrapping_add(step[0]);
@@ -873,7 +884,13 @@ impl Engine<'_> {
             let (width, height) = sizes[usize::from(attr1 >> 14)];
             let double = i32::from(affine && attr0 & 0x200 != 0);
             let (across, down) = (width << double, height << double);
-            let sy = (self.y as i32 - i32::from(attr0 & 255)) & 255;
+            // The size of a mosaic's blocks, which start at the screen's corner.
+            let mosaic = match attr0 & 0x1000 {
+                0 => [1; 2],
+                _ => [self.regs[0x4d] & 15, self.regs[0x4d] >> 4].map(|n| i32::from(n) + 1),
+            };
+            let y = self.y as i32;
+            let sy = (y - y % mosaic[1] - i32::from(attr0 & 255)) & 255;
             if sy >= down {
                 continue;
             }
@@ -898,7 +915,7 @@ impl Engine<'_> {
                 if style != 2 && cell.priority <= priority {
                     continue;
                 }
-                let (dx, dy) = (sx - left, sy);
+                let (dx, dy) = ((sx - sx % mosaic[0] - left).max(0), sy);
                 let (px, py) = if affine {
                     let (cx, cy) = (dx - across / 2, dy - down / 2);
                     (
@@ -930,7 +947,8 @@ impl Engine<'_> {
                     let value = map.read16(vram, at);
                     if value & OPAQUE != 0 {
                         color = value;
-                        if places.is_some() {
+                        // A mosaic hides what is finer.
+                        if places.is_some() && mosaic == [1; 2] {
                             from = place(map, at);
                         }
                     }
@@ -1055,6 +1073,48 @@ mod tests {
         let pixels = first_line(&mut m);
         assert_eq!(pixels[..4], [0x00ff00, 0xff0000, 0x0000ff, 0x0000ff]);
         assert_eq!(pixels[49152], 0x0000ff);
+    }
+
+    #[test]
+    fn a_mosaic_makes_blocks_of_sprites() {
+        let mut m = Memory::default();
+        let mut bus = Bus(&mut m, 0);
+        bus.write16(0x04000304, 0x8001);
+        bus.write32(0x04000000, 0x0001_1010);
+        bus.write8(0x04000240, 0x82);
+        for i in 0..8 {
+            bus.write16(0x05000200 + i * 2, i as u16);
+        }
+        // A tile whose lines count up from 0 to 7, the last ones lower.
+        for y in 0..8 {
+            bus.write32(0x06400000 + y * 4, 0x7654_3210 >> (y * 4));
+        }
+        bus.write16(0x07000002, 1); // At (1, 0).
+        for other in 1..128 {
+            bus.write16(0x07000000 + other * 8, 0x200);
+        }
+        let mut lines = |mosaic: bool| {
+            let mut bus = Bus(&mut m, 0);
+            bus.write16(0x07000000, if mosaic { 0x1000 } else { 0 });
+            bus.write16(0x0400004c, 0x1200); // 3 across, 2 down.
+            let drawing = crate::drawing::Drawing::default();
+            m.redraw = u64::MAX >> 23 | crate::drawing::MAPS | crate::drawing::SMALL;
+            drawing.start(&mut m, blank());
+            (0..3).for_each(|y| drawing.line(&mut m, y));
+            let pixels = drawing.finish(&mut m).pixels;
+            [0, 1, 2].map(|y| {
+                std::array::from_fn::<_, 9, _>(|x| {
+                    ((pixels[y * WIDTH + x] >> 16) * 31).div_ceil(255)
+                })
+            })
+        };
+        let [first, second, _] = lines(false);
+        assert_eq!(first, [0, 0, 1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(second, [0, 1, 2, 3, 4, 5, 6, 7, 0]);
+        let [first, second, third] = lines(true);
+        assert_eq!(first, [0, 0, 0, 2, 2, 2, 5, 5, 5]);
+        assert_eq!(second, first);
+        assert_eq!(third, [0, 2, 2, 4, 4, 4, 7, 7, 7]);
     }
 
     #[test]

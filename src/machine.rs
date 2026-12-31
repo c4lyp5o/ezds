@@ -48,6 +48,8 @@ pub struct Memory {
     /// The CPU is inside a BIOS call that waits for an interrupt.
     pub waiting: [bool; 2],
     pub capturing: bool,
+    /// Pixels that the program sent for the line at hand.
+    pub sent: Vec<u16>,
     /// Affine backgrounds count their position down the screen.
     pub affine: [[[i32; 2]; 2]; 2],
     pub touch: Option<(u8, u8)>,
@@ -101,6 +103,7 @@ impl Default for Memory {
             busy: [0; 2],
             waiting: [false; 2],
             capturing: false,
+            sent: vec![],
             affine: Default::default(),
             tcm: block(),
             queues: Default::default(),
@@ -689,6 +692,15 @@ impl<C: Cpu> Bus<'_, C> {
             other[0x180] = v & 15;
             if v & 32 != 0 && other[0x181] & 64 != 0 {
                 other[0x216] |= 1;
+            }
+            return;
+        }
+        if (0x04000068..0x0400006c).contains(&a) && self.1.index() == 0 {
+            let at = a as usize & 8191;
+            self.0.io[0][at] = v;
+            if at & 1 != 0 && self.0.sent.len() < 256 {
+                let half = u16::from_le_bytes([self.0.io[0][at - 1], v]);
+                self.0.sent.push(half);
             }
             return;
         }

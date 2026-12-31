@@ -228,6 +228,13 @@ impl Console {
                 for cpu in 0..2 {
                     self.mem.dma(cpu, 1);
                 }
+                self.mem.stop_dma(4);
+            }
+            // "The start of the display" is two lines late.
+            match y {
+                2..194 => self.mem.dma(0, 3),
+                194 => self.mem.stop_dma(3),
+                _ => (),
             }
             for io in &mut self.mem.io {
                 io[6..8].copy_from_slice(&y.to_le_bytes());

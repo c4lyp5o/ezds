@@ -53,4 +53,4 @@ Android, written from scratch.
 - No sound, gamepads or acceleration on macOS.
 - DSi games, and `.7z` files.
 - Your own microphone, Wi-Fi and the slot for Game Boy Advance games.
-- Sprite mosaic and the console's own edge smoothing.
+- The console's own edge smoothing.

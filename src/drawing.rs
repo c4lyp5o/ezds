@@ -37,6 +37,8 @@ pub struct Scene {
     /// Its part of display captures, from the first one on.
     pub kept: Option<Kept>,
     pub capturing: bool,
+    /// The line that came straight from main memory.
+    pub sent: [u16; 256],
     /// Pixels of a display capture, with their places in video memory.
     pub captured: Vec<(u32, u16)>,
 }
@@ -54,6 +56,7 @@ impl Default for Scene {
             fine: None,
             kept: None,
             capturing: false,
+            sent: [0; 256],
             captured: vec![],
         }
     }
@@ -78,6 +81,7 @@ enum Work {
     Maps(Box<[Map; 12]>),
     Registers(Box<Registers>),
     Polygons(Arc<Vec<Polygon>>, u32),
+    Sent(Box<[u16; 256]>),
     Line(usize),
     /// Give the picture back.
     Finish,
@@ -130,6 +134,7 @@ impl Scene {
                 self.capturing = r.capturing;
             }
             Work::Polygons(polygons, mode) => self.render_3d(&polygons, mode),
+            Work::Sent(line) => self.sent = *line,
             Work::Line(y) => ppu::line(self, picture, y),
             Work::Finish => return true,
         }
@@ -224,6 +229,9 @@ impl Drawing {
 
     pub fn line(&self, m: &mut Memory, y: usize) {
         self.update(m);
+        if m.wants_line() {
+            self.send(Work::Sent(Box::new(m.receive_line())));
+        }
         self.send(Work::Line(y));
         ppu::end_line(m, y);
     }

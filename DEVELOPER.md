@@ -223,14 +223,14 @@ but few have been tried.
 | Game | How far |
 | --- | --- |
 | Mario Kart DS | Races, on a phone at full speed. Its sound is good there |
-| New Super Mario Bros. | Playing World 1-1, not yet cleared |
-| Super Mario 64 DS | A new game, outside the castle. No star yet |
-| Advance Wars: Dual Strike | Campaign, at the briefing for mission 1 |
-| Final Fantasy Tactics A2 | Opening story, up to naming the character |
+| New Super Mario Bros. | World 1-1 cleared, and World 1-2 starts. Full speed on a phone, also at 4x |
+| Super Mario 64 DS | The opening film, then walking outside the castle. No star yet |
+| Advance Wars: Dual Strike | Mission 1 won: fights, enemy turns, capturing a city |
+| Final Fantasy Tactics A2 | The story, then many turns of the first battle, with magic. Not won |
 | Mario Party DS | Title screen, and it created its save |
 | Kirby Super Star Ultra, Pokémon HeartGold | Their openings |
 | Pokémon Platinum | Starts, and reads the right time from the clock |
-| Phantom Hourglass | Its opening. It listens to the microphone; no puzzle with it was tried yet |
+| Phantom Hourglass | Its opening, then walking on the first island. No microphone or lid puzzle was tried yet |
 
 ### Accuracy
 
@@ -246,15 +246,17 @@ modelled, so its timing is partly a guess.
 
 - The microphone hears only silence or blowing, which is noise that ezds makes.
 - No Wi-Fi.
-- No sprite mosaic, no antialiasing, and no pictures sent from main memory. The
-  DMA triggers for those and for the start of the display never fire.
+- No antialiasing. Mosaic sprites and pictures sent from main memory have tests,
+  but the DMA that starts with the display and mosaics on rotated backgrounds
+  have none. No game here is known to use any of them.
 - A sound capture unit cannot add one channel to another. The bias level and
   the speaker's power bit do nothing.
 - The clock's alarms never go off, and games cannot set the date.
 - The divider and card reads give their results at once.
 - Three BIOS functions are missing: SoftReset, and the ARM7's CustomHalt and
   GetBootProcs.
-- No published cheat code has been tried in a game.
+- One published cheat code has been tried: 99 lives in New Super Mario Bros.,
+  which works.
 - No DSi games. No `.7z` files.
 - Acceleration has been tried on one phone, and there is none on macOS.
 - ezds has not been built on macOS or Linux arm64.

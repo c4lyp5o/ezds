@@ -22,6 +22,30 @@ impl Memory {
         }
     }
 
+    /// Engine A shows or captures a picture that comes from main memory.
+    pub fn wants_line(&self) -> bool {
+        let io = &self.io[0];
+        io[2] & 3 == 3 || self.capturing && io[0x67] & 2 != 0
+    }
+
+    /// Have a line of it sent, a few pixels at a time. What does not come is
+    /// black.
+    pub fn receive_line(&mut self) -> [u16; 256] {
+        self.sent.clear();
+        while self.sent.len() < 256 && self.dma_once(0, 4) {}
+        std::array::from_fn(|x| self.sent.get(x).copied().unwrap_or(0))
+    }
+
+    /// Switch off the ARM9's channels that wait for `event`.
+    pub fn stop_dma(&mut self, event: u8) {
+        for channel in 0..4 {
+            let control = &mut self.io[0][0xbb + channel * 12];
+            if *control >> 3 & 7 == event {
+                *control &= 127;
+            }
+        }
+    }
+
     fn dma_once(&mut self, cpu: usize, event: u32) -> bool {
         let mut ran = false;
         for channel in 0..4 {
@@ -116,6 +140,25 @@ fn immediate_dma_copies_and_raises_interrupt() {
     assert_eq!(bus.read32(0x02000100), 0x12345678);
     assert_eq!(bus.read32(0x040000b8) >> 31, 0);
     assert_eq!(bus.read32(0x04000214), 1 << 8);
+}
+
+#[test]
+fn a_picture_comes_straight_from_main_memory() {
+    let mut memory = Memory::default();
+    let mut bus = Bus(&mut memory, 0);
+    for x in 0..512 {
+        bus.store16(0x02000000 + x * 2, x as u16);
+    }
+    bus.write32(0x04000000, 3 << 16);
+    bus.write32(0x040000b0, 0x02000000);
+    bus.write32(0x040000b4, 0x04000068);
+    // Four words at a time, again and again.
+    bus.write32(0x040000b8, 0xe640_0004);
+    assert!(memory.wants_line());
+    assert_eq!(memory.receive_line(), std::array::from_fn(|x| x as u16));
+    assert_eq!(memory.receive_line()[..2], [256, 257], "the next line");
+    memory.stop_dma(4);
+    assert_eq!(memory.receive_line(), [0; 256]);
 }
 
 #[test]
