@@ -117,9 +117,9 @@ jobs:
           gradle-version: "8.14.3"
       - run: cargo install cargo-ndk --locked
       - name: Signing key
-        # Optional. With these four secrets the APK is signed with your own
-        # key, so each release installs over the last. Without them it is
-        # signed with this runner's throwaway debug key.
+        # With these four secrets the APK is signed with your own key, so each
+        # release installs over the last. Without them a test build is signed
+        # with this runner's throwaway debug key, and a release fails.
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
@@ -130,6 +130,9 @@ jobs:
             echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/upload.jks"
             printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
               "$RUNNER_TEMP/upload.jks" "$STORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > android/keystore.properties
+          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            echo "::error::No ANDROID_KEYSTORE_BASE64 secret: this APK could never be updated."
+            exit 1
           else
             echo "::warning::No ANDROID_KEYSTORE_BASE64 secret: the APK is signed with a debug key."
           fi
