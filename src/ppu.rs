@@ -1,7 +1,7 @@
 //! Scanline rendering for the two LCD engines.
 use crate::{
     accel::Kept,
-    drawing::Scene,
+    drawing::{Now, Scene, Seen},
     frame::Picture,
     machine::Memory,
     raster::{self, Pixel},
@@ -51,7 +51,8 @@ const NOWHERE: u32 = u32::MAX;
 
 /// One engine and the views it draws from.
 struct Engine<'a> {
-    m: &'a Scene,
+    m: Seen<'a>,
+    now: &'a Now,
     index: usize,
     regs: &'a [u8],
     control: u32,
@@ -66,96 +67,169 @@ pub fn start_frame(m: &mut Memory) {
     m.capturing = m.io[0][0x67] & 128 != 0;
 }
 
+/// A line of a screen: its pixels, and the finer ones if there are any.
+pub struct Line<'a> {
+    pixels: &'a mut [u32],
+    fine: &'a mut [u32],
+    scale: usize,
+}
+
+/// Which screen an engine's picture is on.
+fn screen(io: &[u8], index: usize) -> usize {
+    index ^ usize::from(io[0x305] & 128 == 0)
+}
+
+/// Where these lines go, for engines A and B. They are in order.
+pub fn rows<'a, 'b>(
+    picture: &'a mut Picture,
+    lines: &'b [(usize, Box<Now>)],
+) -> impl Iterator<Item = (usize, &'b Now, [Line<'a>; 2])> + use<'a, 'b> {
+    let scale = picture.scale;
+    let size = match scale {
+        0 | 1 => 0,
+        _ => WIDTH * scale * scale,
+    };
+    let (top, touch) = picture.pixels.split_at_mut(WIDTH * 192);
+    let fine = Arc::get_mut(&mut picture.fine).map_or(&mut [][..], |fine| fine);
+    let fine = &mut fine[..size * 384];
+    let (fine_top, fine_touch) = fine.split_at_mut(size * 192);
+    let mut screens = [(top, fine_top), (touch, fine_touch)];
+    let mut at = 0;
+    lines.iter().map(move |(y, now)| {
+        let mut both = screens.each_mut().map(|(pixels, fine)| {
+            // Past the lines that are not asked for.
+            let next = |rest: &mut &'a mut [u32], size: usize| {
+                let (_, from) = std::mem::take(rest).split_at_mut((y - at) * size);
+                let (line, after) = from.split_at_mut(size);
+                *rest = after;
+                line
+            };
+            Line {
+                pixels: next(pixels, WIDTH),
+                fine: next(fine, size),
+                scale,
+            }
+        });
+        at = y + 1;
+        if screen(&now.io, 0) == 1 {
+            both.reverse();
+        }
+        (*y, &**now, both)
+    })
+}
+
+/// Draw a line of both screens at once, and capture engine A's.
 pub fn line(m: &mut Scene, picture: &mut Picture, y: usize) {
-    for index in 0..2 {
-        let io = &m.io;
-        let regs = &io[index * 4096..];
-        let engine = Engine {
-            m,
-            index,
-            regs,
-            control: u32::from_le_bytes(regs[..4].try_into().unwrap()),
-            y,
-        };
-        let mode = regs[2] & if index == 0 { 3 } else { 1 };
-        let capture = index == 0 && m.capturing;
-        let screen = index ^ usize::from(io[0x305] & 128 == 0);
-        let start = screen * WIDTH * 192 + y * WIDTH;
-        let brightness = word(regs, 0x6c);
-        let scale = picture.scale;
-        let fine = Arc::get_mut(&mut picture.fine)
-            .filter(|_| scale > 1)
-            .map(|fine| &mut fine[start * scale * scale..][..WIDTH * scale * scale]);
-        let levels: [u32; 32] = std::array::from_fn(|v| level(v as u16, brightness));
-        let part = |c: u16, shift: u32| levels[usize::from(c >> shift & 31)];
-        let show = |c: u16| part(c, 0) << 16 | part(c, 5) << 8 | part(c, 10);
-        let mut colors = [0; WIDTH];
-        let mixer = (mode == 1 || capture).then(|| engine.mixer());
-        if let Some(mixer) = &mixer {
-            engine.compose(mixer, &mut colors);
-        }
-        let row = &mut picture.pixels[start..start + WIDTH];
-        match mode {
-            0 => row.fill(0xffffff),
-            1 => {
-                for (pixel, color) in row.iter_mut().zip(colors) {
-                    *pixel = show(color);
-                }
-            }
-            2 => {
-                let bank = usize::from(regs[2] >> 2 & 3);
-                for (x, pixel) in row.iter_mut().enumerate() {
-                    let at = bank * 0x20000 + (y * WIDTH + x) * 2;
-                    let color = m.maps[View::Lcdc as usize].read16(&m.vram, at);
-                    *pixel = show(color);
-                }
-            }
-            _ => {
-                for (pixel, &color) in row.iter_mut().zip(m.sent.iter()) {
-                    *pixel = show(color);
-                }
-            }
-        }
-        if let Some(out) = fine {
-            match (&mixer, mode) {
-                (Some(mixer), 1) if mixer.has_3d || m.kept.is_some() => {
-                    engine.compose_finer(mixer, scale, out, show)
-                }
-                (_, 2) if m.kept.is_some() => {
-                    let bank = usize::from(regs[2] >> 2 & 3);
-                    let map = &m.maps[View::Lcdc as usize];
-                    let places = std::array::from_fn(|x| {
-                        let at = bank * 0x20000 + (y * WIDTH + x) * 2;
-                        let color = map.read16(&m.vram, at);
-                        match m.find(place(map, at), color) {
-                            Some(dots) => Place::Kept(dots, 0, true),
-                            None => Place::Flat(show(color)),
-                        }
-                    });
-                    fill_finer(&places, scale, out, &[], show, |_, _, _| 0);
-                }
-                _ => {
-                    let places = std::array::from_fn(|x| Place::Flat(row[x]));
-                    fill_finer(&places, scale, out, &[], show, |_, _, _| 0);
-                }
+    let lines = [(y, std::mem::take(&mut m.now))];
+    let (_, now, [a, b]) = rows(picture, &lines).next().unwrap();
+    let captured = show(m.seen(), now, 0, y, a, m.capturing);
+    if let Some((colors, dots)) = captured {
+        m.capture(now, &colors, &dots, y);
+    }
+    show(m.seen(), now, 1, y, b, false);
+    [(_, m.now)] = lines;
+}
+
+/// Draw a line of one engine. For a capture it gives engine A's colors, and the
+/// finer ones if there are any.
+pub fn show(
+    m: Seen,
+    now: &Now,
+    index: usize,
+    y: usize,
+    to: Line,
+    capture: bool,
+) -> Option<(Row, Vec<u16>)> {
+    let io = &now.io;
+    let regs = &io[index * 4096..];
+    let engine = Engine {
+        m,
+        now,
+        index,
+        regs,
+        control: u32::from_le_bytes(regs[..4].try_into().unwrap()),
+        y,
+    };
+    let mode = regs[2] & if index == 0 { 3 } else { 1 };
+    let brightness = word(regs, 0x6c);
+    let scale = to.scale;
+    let levels: [u32; 32] = std::array::from_fn(|v| level(v as u16, brightness));
+    let part = |c: u16, shift: u32| levels[usize::from(c >> shift & 31)];
+    let show = |c: u16| part(c, 0) << 16 | part(c, 5) << 8 | part(c, 10);
+    // The same for a color of the 3D picture.
+    let solid: [[u32; 64]; 3] =
+        [16, 8, 0].map(|shift| std::array::from_fn(|v| levels[v / 2] << shift));
+    let paint = |c: [u8; 3]| {
+        let [r, g, b] = [0, 1, 2].map(|i| solid[i][usize::from(c[i] & 63)]);
+        r | g | b
+    };
+    let mut colors = [0; WIDTH];
+    let mixer = (mode == 1 || capture).then(|| engine.mixer());
+    if let Some(mixer) = &mixer {
+        engine.compose(mixer, &mut colors);
+    }
+    let row = to.pixels;
+    match mode {
+        0 => row.fill(0xffffff),
+        1 => {
+            for (pixel, color) in row.iter_mut().zip(colors) {
+                *pixel = show(color);
             }
         }
-        if capture {
-            let mut dots = vec![];
-            if let (Some(fine), Some(mixer)) = (&m.fine, &mixer) {
-                let (s, wide) = (fine.scale, WIDTH * fine.scale);
-                dots.resize(wide * s, 0);
-                if io[0x67] & 1 != 0 {
-                    let line = &fine.pixels[y * s * wide..];
-                    let packed = line.iter().map(|p| pack(p.color));
-                    dots.iter_mut().zip(packed).for_each(|(to, c)| *to = c);
-                } else {
-                    engine.compose_finer(mixer, s, &mut dots, |c| c);
-                }
+        2 => {
+            let bank = usize::from(regs[2] >> 2 & 3);
+            for (x, pixel) in row.iter_mut().enumerate() {
+                let at = bank * 0x20000 + (y * WIDTH + x) * 2;
+                let color = m.maps[View::Lcdc as usize].read16(m.vram, at);
+                *pixel = show(color);
             }
-            m.capture(&colors, &dots, y);
+        }
+        _ => {
+            for (pixel, &color) in row.iter_mut().zip(now.sent.iter()) {
+                *pixel = show(color);
+            }
         }
     }
+    if scale > 1 {
+        let out = to.fine;
+        match (&mixer, mode) {
+            (Some(mixer), 1) if mixer.has_3d || m.kept.is_some() => {
+                engine.compose_finer(mixer, scale, out, show, paint)
+            }
+            (_, 2) if m.kept.is_some() => {
+                let bank = usize::from(regs[2] >> 2 & 3);
+                let map = &m.maps[View::Lcdc as usize];
+                let places = std::array::from_fn(|x| {
+                    let at = bank * 0x20000 + (y * WIDTH + x) * 2;
+                    let color = map.read16(m.vram, at);
+                    match m.find(place(map, at), color) {
+                        Some(dots) => Place::Kept(dots, 0, true),
+                        None => Place::Flat(show(color)),
+                    }
+                });
+                fill_finer(&places, scale, out, &[], show, paint, |_, _, _| 0);
+            }
+            _ => {
+                let places = std::array::from_fn(|x| Place::Flat(row[x]));
+                fill_finer(&places, scale, out, &[], show, paint, |_, _, _| 0);
+            }
+        }
+    }
+    capture.then(|| {
+        let mut dots = vec![];
+        if let (Some(fine), Some(mixer)) = (m.fine, &mixer) {
+            let (s, wide) = (scale, WIDTH * scale);
+            dots.resize(wide * s, 0);
+            if io[0x67] & 1 != 0 {
+                let line = &fine[y * s * wide..];
+                let packed = line.iter().map(|p| pack(p.color));
+                dots.iter_mut().zip(packed).for_each(|(to, c)| *to = c);
+            } else {
+                engine.compose_finer(mixer, s, &mut dots, |c| c, pack);
+            }
+        }
+        (colors, dots)
+    })
 }
 
 /// What a pixel of the finer picture is made of.
@@ -169,8 +243,9 @@ enum Place<'a, T> {
     Kept(&'a [u16], u8, bool),
 }
 
-/// Draw the `s` rows of a line. `line` is the 3D picture's part, and `mixed`
-/// gives the color at a pixel with this one in a layer.
+/// Draw the `s` rows of a line. `line` is the 3D picture's part, `paint` shows
+/// a color of it, and `mixed` gives the color at a pixel with this one in a
+/// layer.
 #[inline(always)]
 fn fill_finer<T: Copy>(
     places: &[Place<T>; WIDTH],
@@ -178,9 +253,23 @@ fn fill_finer<T: Copy>(
     out: &mut [T],
     line: &[Pixel],
     show: impl Fn(u16) -> T,
+    paint: impl Fn([u8; 3]) -> T,
     mixed: impl Fn(usize, u8, (u16, u8)) -> u16,
 ) {
     let wide = WIDTH * s;
+    if places.iter().all(|p| matches!(p, Place::Flat(_))) {
+        // One row, and the others are the same.
+        let (first, others) = out.split_at_mut(wide);
+        for (to, place) in first.chunks_exact_mut(s).zip(places) {
+            if let Place::Flat(color) = *place {
+                to.fill(color);
+            }
+        }
+        for row in others.chunks_exact_mut(wide) {
+            row.copy_from_slice(first);
+        }
+        return;
+    }
     for (dy, row) in out.chunks_exact_mut(wide).enumerate() {
         for ((x, to), place) in row.chunks_exact_mut(s).enumerate().zip(places) {
             match *place {
@@ -189,7 +278,7 @@ fn fill_finer<T: Copy>(
                     for (to, p) in to.iter_mut().zip(&line[dy * wide + at * s..][..s]) {
                         *to = match p.alpha {
                             0 => bare,
-                            31 if as_is => show(pack(p.color)),
+                            31 if as_is => paint(p.color),
                             alpha => show(mixed(x, 0, (pack(p.color), alpha))),
                         };
                     }
@@ -224,31 +313,33 @@ pub fn end_line(m: &mut Memory, y: usize) {
     }
 }
 
-impl Scene {
+impl<'a> Seen<'a> {
     /// The finer dots of what a layer has from video memory.
-    fn find(&self, from: u32, color: u16) -> Option<&[u16]> {
-        self.kept.as_ref()?.find(from as usize, color)
+    fn find(self, from: u32, color: u16) -> Option<&'a [u16]> {
+        self.kept?.find(from as usize, color)
     }
+}
 
+impl Scene {
     /// Display capture: engine A's picture into a bank of video memory.
     /// `dots` are the finer version, if there is one.
-    fn capture(&mut self, colors: &Row, dots: &[u16], y: usize) {
-        let control = u32::from_le_bytes(self.io[0x64..0x68].try_into().unwrap());
+    fn capture(&mut self, now: &Now, colors: &Row, dots: &[u16], y: usize) {
+        let control = u32::from_le_bytes(now.io[0x64..0x68].try_into().unwrap());
         let (width, height) =
             [(128, 128), (256, 64), (256, 128), (256, 192)][control as usize >> 20 & 3];
         if y < height {
             let to = control as usize >> 16 & 3;
             let write = (control as usize >> 18 & 3) * 0x8000 + y * width * 2;
-            let from = usize::from(self.io[2] >> 2 & 3);
+            let from = usize::from(now.io[2] >> 2 & 3);
             // The read offset is ignored while a bank is on display.
-            let offset = if self.io[2] & 3 == 2 {
+            let offset = if now.io[2] & 3 == 2 {
                 0
             } else {
                 control as usize >> 26 & 3
             };
             let read = offset * 0x8000 + y * 512;
             let (eva, evb) = ((control & 31).min(16), (control >> 8 & 31).min(16));
-            let writable = self.io[0x240 + to] & 0x87 == 0x80;
+            let writable = now.io[0x240 + to] & 0x87 == 0x80;
             // Mixed with another picture, or narrow, it stays as it is.
             let scale = self.fine.as_ref().map_or(1, |f| f.scale);
             if !dots.is_empty() && control >> 29 & 3 == 0 && width == WIDTH {
@@ -266,7 +357,7 @@ impl Scene {
                     color | OPAQUE
                 };
                 let b = if control & 1 << 25 != 0 {
-                    self.sent[x]
+                    now.sent[x]
                 } else {
                     word(&self.vram, from * 0x20000 + (read + x * 2) % 0x20000)
                 };
@@ -502,7 +593,7 @@ impl Engine<'_> {
             sprite_places: places,
             layers,
             order,
-            backdrop: word(&self.m.palette, self.index * 1024) & 0x7fff,
+            backdrop: word(self.m.palette, self.index * 1024) & 0x7fff,
             targets: word(self.regs, 0x50),
             eva: factor(factors),
             evb: factor(factors >> 8),
@@ -542,6 +633,7 @@ impl Engine<'_> {
         s: usize,
         out: &mut [T],
         show: impl Fn(u16) -> T,
+        paint: impl Fn([u8; 3]) -> T,
     ) {
         let scroll = usize::from(word(self.regs, 0x10));
         // A mosaic hides what is finer.
@@ -555,12 +647,25 @@ impl Engine<'_> {
             }
             from
         });
+        let line = match self.m.fine {
+            Some(fine) => &fine[self.y * s * s * WIDTH..][..WIDTH * s * s],
+            None => &[],
+        };
         let places: [Place<T>; WIDTH] = std::array::from_fn(|x| {
             let at = (x + scroll) & 511;
             if front && at < WIDTH {
-                let bare = mixer.at(x, 0, (0, 0)).0;
-                let (_, as_is, layer) = mixer.at(x, 0, (OPAQUE, 31));
-                return Place::Front(at, show(bare), as_is && layer == 0);
+                let (color, as_is, layer) = mixer.at(x, 0, (OPAQUE, 31));
+                let glass = layer == OBJ && mixer.sprites[x].alpha != 0;
+                if as_is && layer != 0 && !glass {
+                    // Hidden. What is right behind matters to glass alone.
+                    return Place::Flat(show(color));
+                }
+                // What is behind matters only where a dot is not solid.
+                let mut rows = line.chunks_exact(WIDTH * s);
+                let solid =
+                    as_is && rows.all(|row| row[at * s..][..s].iter().all(|p| p.alpha == 31));
+                let bare = show(if solid { 0 } else { mixer.at(x, 0, (0, 0)).0 });
+                return Place::Front(at, bare, as_is && layer == 0);
             }
             let alpha = if mixer.has_3d {
                 self.m.raster.pixels[self.y * WIDTH + at % WIDTH].alpha
@@ -584,13 +689,15 @@ impl Engine<'_> {
                 None => Place::Flat(show(color)),
             }
         });
-        let line = match &self.m.fine {
-            Some(fine) => &fine.pixels[self.y * s * s * WIDTH..][..WIDTH * s * s],
-            None => &[],
-        };
-        fill_finer(&places, s, out, line, show, |x, layer, (color, alpha)| {
-            mixer.at(x, layer, (color | OPAQUE, alpha)).0
-        });
+        fill_finer(
+            &places,
+            s,
+            out,
+            line,
+            show,
+            paint,
+            |x, layer, (color, alpha)| mixer.at(x, layer, (color | OPAQUE, alpha)).0,
+        );
     }
 
     /// Where a layer that is a direct color bitmap has its pixels in video
@@ -604,7 +711,7 @@ impl Engine<'_> {
         let (width, height) =
             [(128, 128), (256, 256), (512, 256), (512, 512)][usize::from(control >> 14)];
         let step = [0, 4].map(|at| i32::from(word(self.regs, 0x20 + (layer - 2) * 16 + at) as i16));
-        let [mut u, mut v] = self.m.affine[self.index][layer - 2];
+        let [mut u, mut v] = self.now.affine[self.index][layer - 2];
         for to in out {
             let (mut x, mut y) = (u >> 8, v >> 8);
             u = u.wrapping_add(step[0]);
@@ -713,7 +820,7 @@ impl Engine<'_> {
     }
 
     fn color(&self, index: usize) -> u16 {
-        word(&self.m.palette, self.index * 1024 + index * 2) | OPAQUE
+        word(self.m.palette, self.index * 1024 + index * 2) | OPAQUE
     }
 
     /// A 256-color entry, from an extended palette if they are on.
@@ -722,12 +829,12 @@ impl Engine<'_> {
             return self.color(index);
         }
         let map = self.view(View::BgPalA, View::BgPalB);
-        map.read16(&self.m.vram, slot * 0x2000 + bank * 512 + index * 2) | OPAQUE
+        map.read16(self.m.vram, slot * 0x2000 + bank * 512 + index * 2) | OPAQUE
     }
 
     fn text(&self, layer: usize, control: u16, out: &mut Row) {
         let map = self.view(View::BgA, View::BgB);
-        let vram = &self.m.vram;
+        let vram = self.m.vram;
         let (tiles, screens) = self.bases();
         let tiles = tiles + usize::from(control >> 2 & 15) * 0x4000;
         let screens = screens + usize::from(control >> 8 & 31) * 0x800;
@@ -782,7 +889,7 @@ impl Engine<'_> {
 
     fn affine(&self, layer: usize, kind: Kind, control: u16, out: &mut Row) {
         let map = self.view(View::BgA, View::BgB);
-        let vram = &self.m.vram;
+        let vram = self.m.vram;
         let size = usize::from(control >> 14);
         let (tiles, screens) = self.bases();
         let tiles = tiles + usize::from(control >> 2 & 15) * 0x4000;
@@ -797,7 +904,7 @@ impl Engine<'_> {
         };
         let regs = 0x20 + (layer - 2) * 16;
         let step = [0, 4].map(|at| i32::from(word(self.regs, regs + at) as i16));
-        let mut start = self.m.affine[self.index][layer - 2];
+        let mut start = self.now.affine[self.index][layer - 2];
         if control & 64 != 0 {
             // Back to the first line of the block.
             let back = (self.y % (usize::from(self.regs[0x4c] >> 4) + 1)) as i32;
@@ -870,7 +977,7 @@ impl Engine<'_> {
         let oam = &self.m.oam[self.index * 1024..][..1024];
         let map = self.view(View::ObjA, View::ObjB);
         let extended = self.view(View::ObjPalA, View::ObjPalB);
-        let vram = &self.m.vram;
+        let vram = self.m.vram;
         let linear = self.control & 16 != 0;
         for entry in oam.as_chunks::<8>().0 {
             let [attr0, attr1, attr2] = [0, 2, 4].map(|at| word(entry, at));
@@ -1190,16 +1297,16 @@ mod tests {
             m.palette.fill_with(&mut roll);
             m.oam.fill_with(&mut roll);
             m.vram[..0x40000].fill_with(&mut roll);
-            m.io[..0x70].fill_with(&mut roll);
-            m.io[2] = m.io[2] & !3 | 1;
-            m.io[0] = m.io[0] & !7 | 8;
-            m.io[1] |= 1;
-            m.io[0x305] = 128;
+            m.now.io[..0x70].fill_with(&mut roll);
+            m.now.io[2] = m.now.io[2] & !3 | 1;
+            m.now.io[0] = m.now.io[0] & !7 | 8;
+            m.now.io[1] |= 1;
+            m.now.io[0x305] = 128;
             // Banks for backgrounds, sprites and capture.
-            m.io[0x240..0x243].copy_from_slice(&[0x81, 0x82, 0]);
-            m.maps = crate::vram::Map::all(&m.io[..0x250]);
+            m.now.io[0x240..0x243].copy_from_slice(&[0x81, 0x82, 0]);
+            m.maps = crate::vram::Map::all(&m.now.io[..0x250]);
             if round % 2 == 0 {
-                m.io[0x50..0x52].fill(0);
+                m.now.io[0x50..0x52].fill(0);
             }
             for p in &mut m.raster.pixels[..WIDTH] {
                 p.color = std::array::from_fn(|_| roll() & 63);
@@ -1217,16 +1324,17 @@ mod tests {
                 assert_eq!(*p, picture.pixels[i % (WIDTH * 2) / 2], "{round}, {i}");
             }
             let engine = Engine {
-                m: &m,
+                m: m.seen(),
+                now: &m.now,
                 index: 0,
-                regs: &m.io,
-                control: u32::from_le_bytes(m.io[..4].try_into().unwrap()),
+                regs: &m.now.io,
+                control: u32::from_le_bytes(m.now.io[..4].try_into().unwrap()),
                 y: 0,
             };
             let mixer = engine.mixer();
             let mut out = [0; WIDTH];
             engine.compose(&mixer, &mut out);
-            let scroll = usize::from(word(&m.io, 0x10));
+            let scroll = usize::from(word(&m.now.io, 0x10));
             for (x, c) in out.iter().enumerate() {
                 let alpha = m.raster.pixels[(x + scroll) & 255].alpha;
                 let whole = mixer.at(x, 0, (mixer.layers[0][x], alpha)).0;
@@ -1250,8 +1358,8 @@ mod tests {
             (p.color, p.alpha) = (if red { [62, 0, 0] } else { [0, 62, 0] }, 31);
         }
         let set = |m: &mut Scene, at: usize, v: u32| {
-            m.io[at..at + 4].copy_from_slice(&v.to_le_bytes());
-            m.maps = crate::vram::Map::all(&m.io[..0x250]);
+            m.now.io[at..at + 4].copy_from_slice(&v.to_le_bytes());
+            m.maps = crate::vram::Map::all(&m.now.io[..0x250]);
         };
         // 3D alone, captured into bank C.
         set(&mut m, 0x304, 0x8000);

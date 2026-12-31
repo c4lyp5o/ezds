@@ -42,7 +42,7 @@ pub struct Raster {
     cells: Vec<Cell>,
     pub images: Vec<u8>,
     pub palettes: Vec<u8>,
-    threads: usize,
+    pub threads: usize,
 }
 
 impl Default for Raster {
@@ -229,7 +229,7 @@ impl Scene {
         self.maps[View::TexPal as usize].copy(&self.vram, &mut raster.palettes);
         if let Some(fine) = &mut self.fine {
             fine.draw(&Work {
-                io: &self.io,
+                io: &self.now.io,
                 images: &raster.images,
                 palettes: &raster.palettes,
                 polygons,
@@ -241,7 +241,7 @@ impl Scene {
             }
         }
         // A program can read a captured picture, so that is always this one.
-        raster.draw(&self.io, polygons, mode);
+        raster.draw(&self.now.io, polygons, mode);
     }
 }
 

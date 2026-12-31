@@ -142,3 +142,21 @@ These are averages. Slowest frames and phones have not been
 measured. If a phone is too slow, a JIT is the next step: `../ezps2/src/jit`
 has assemblers and executable memory for x86-64 and ARM64. 2D drawing, at 3 to
 4 ms, could also move to another thread.
+
+## Mixing the finer picture
+
+Measured on 2026-12-31 at 4x, over 200 frames of play, while other programs ran.
+Milliseconds a frame to mix 3D with the 2D layers, without the graphics chip's
+own time:
+
+| Scene | Before | After |
+| --- | --- | --- |
+| Super Mario 64 DS, outside the castle | 9.6 to 11.7 | 3.3 |
+| New Super Mario Bros., start of World 1-1 | 10.0 | 4.2 to 4.7 |
+
+- Lines are drawn on several threads, up to 48 at a time.
+- A line with nothing finer in it is drawn once and copied.
+- What is behind solid 3D is no longer worked out.
+
+Without the threads it was about 7.6 and 8.0. The time that a phone's graphics
+chip takes, and the wait for its picture, have not been measured.

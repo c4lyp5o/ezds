@@ -81,6 +81,11 @@ The console does not draw. It sends the drawing thread the pages of video memory
 that changed, then each line's registers, in order. So the picture does not
 depend on how the threads run.
 
+With acceleration, lines wait and are drawn up to 48 at a time on several
+threads. Each brings its own registers. Those that wait are drawn before
+anything else changes, such as a page of video memory, and lines of a display
+capture are drawn one by one.
+
 One thing comes back: a display capture, which writes into video memory. The
 console waits for that at line 191. A game that reads it sooner sees the old
 picture.

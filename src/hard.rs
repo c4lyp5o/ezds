@@ -985,12 +985,21 @@ mod tests {
         }
     }
 
+    /// The graphics chip. A computer without one passes the tests over, unless
+    /// it is told that it needs one.
+    fn chip() -> Option<Fine> {
+        let chip = Fine::new(2);
+        if let Err(e) = &chip {
+            assert!(std::env::var_os("EZDS_NEED_GL").is_none(), "{e}");
+            eprintln!("skipped: {e}");
+        }
+        chip.ok()
+    }
+
     /// The share of pixels, in thousandths, that the graphics chip draws
     /// otherwise than [`Raster`]. `None` when there is none.
     fn difference(control: u16, make: impl Fn(&mut Dice) -> Polygon) -> Option<usize> {
-        let mut fine = Fine::new(2)
-            .inspect_err(|e| eprintln!("skipped: {e}"))
-            .ok()?;
+        let mut fine = chip()?;
         let mut dice = Dice(1);
         let mut io: Vec<u8> = (0..0x400).map(|_| dice.roll(256) as u8).collect();
         io[0x60..0x62].copy_from_slice(&control.to_le_bytes());
@@ -1038,7 +1047,7 @@ mod tests {
     /// A faint white over black, as over the title of Super Mario 64 DS.
     #[test]
     fn blending_drops_fractions_as_the_console_does() {
-        let Ok(mut fine) = Fine::new(2).inspect_err(|e| eprintln!("skipped: {e}")) else {
+        let Some(mut fine) = chip() else {
             return;
         };
         let mut io = vec![0; 0x400];
