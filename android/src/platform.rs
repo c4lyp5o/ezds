@@ -133,7 +133,7 @@ fn android_main(android: AndroidApp) {
                 app.key(Key::Back, false);
             } else {
                 // Nothing to go back to: leave, as Back does elsewhere.
-                java::finish(&android);
+                java::call(&android, "finish");
             }
         }
         if app.waiting_for_picker()
@@ -150,7 +150,9 @@ fn android_main(android: AndroidApp) {
         for r in app.take_requests() {
             match r {
                 Request::AskCheat { code, name } => java::ask_cheat(&android, &code, &name),
-                Request::OpenPicker => java::open_picker(&android),
+                Request::OpenPicker => java::call(&android, "openRom"),
+                Request::KeepSaves => java::call(&android, "keepSaves"),
+                Request::OpenSaves => java::call(&android, "openSaves"),
             }
         }
         if !resumed {
@@ -447,15 +449,10 @@ mod java {
         top.unwrap_or(0).max(0) as usize
     }
 
-    pub fn finish(android: &AndroidApp) {
+    /// A method that takes nothing and returns nothing.
+    pub fn call(android: &AndroidApp, method: &str) {
         with_activity(android, |env, a| {
-            env.call_method(a, "finish", "()V", &[]).map(drop)
-        });
-    }
-
-    pub fn open_picker(android: &AndroidApp) {
-        with_activity(android, |env, a| {
-            env.call_method(a, "openRom", "()V", &[]).map(drop)
+            env.call_method(a, method, "()V", &[]).map(drop)
         });
     }
 

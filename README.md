@@ -246,6 +246,25 @@ You should see the game start again, with the newer save. The two saves change
 places, so choose it once more to go back. ezds keeps only the last save that a
 state replaced. Rewinding past an in-game save undoes that save for good.
 
+### Move your saves to another phone
+
+On Android, one file can hold the saves, states and cheats of all your games.
+Make one now and then, and always before you uninstall ezds.
+
+1. Open the menu and choose **Change game**.
+2. Below your games, tap **Export saves...**.
+3. Choose where to keep the file, then tap **Save**. You should see *Saves
+   exported*. The games themselves are not in it.
+4. On the other phone, or after you install ezds again, tap **Import saves...**
+   and pick the file. You should see *Saves imported*.
+5. Add your games again. Each file needs the name that it had before.
+
+Importing replaces the saves of the same games. **Restore save** in the menu
+brings back the in-game save that was there; a replaced state is gone.
+
+The file is a zip. The `.sav` files in its `saves` folder also work on a
+computer: put them in [its folder](#where-your-files-are).
+
 ## Use cheat codes
 
 ezds takes Action Replay DS codes such as `02001234 00000063`. Look for codes
@@ -313,7 +332,7 @@ A game that you rename starts with an empty save. Give its files the new name
 too.
 
 Android keeps your games and saves inside the app. Uninstalling ezds deletes
-them.
+them, so [export your saves](#move-your-saves-to-another-phone) first.
 
 ## Not working?
 
@@ -336,10 +355,11 @@ them.
 | *wrong game or state version* | The state is from another game or another version of ezds. Load your in-game save. |
 | An in-game save is gone after **Load state** | [Get it back](#get-an-in-game-save-back). |
 | *Not a code* | A code is made of pairs of eight digits from 0-9 and A-F. Check for an O in place of a 0, and for a missing line. |
+| *Saves not imported* (Android) | The file is damaged or not from ezds. If it names no game, nothing was changed. Try another copy. |
 | A cheat does nothing | The code is for another version of the game, or it only counts from the start: choose **Reset game**. |
 | *Game save not written* | The disk is full, or ezds cannot write to [its folder](#where-your-files-are). Make room, then save in the game again. |
 | *No sound: none of pacat, pw-cat, aplay works here* (Linux) | Install your desktop's sound tools, for example `sudo apt install pulseaudio-utils`. |
-| Android: *App not installed* | An older ezds signed with another key is on the phone. Uninstall it first. This deletes its saves. |
+| Android: *App not installed* | An older ezds signed with another key is on the phone. [Export your saves](#move-your-saves-to-another-phone), uninstall it, then import them. |
 | The game runs slowly | Choose **Sharp pixels**, or a smaller **Window size**. Then try **Acceleration** both on and off. |
 
 Still stuck? [Open an issue](https://github.com/c4lyp5o/ezds/issues) with

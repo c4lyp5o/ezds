@@ -31,6 +31,8 @@ Android, written from scratch.
   moment: four slots a game on computers, one on Android.
 - **Restore save** brings back an in-game save that a save state replaced.
 - **Remove game** on Android deletes a game from the phone and keeps its saves.
+- **Export saves** and **Import saves** on Android put the saves, states and
+  cheats of all your games in one file, and take them back.
 - Cheats: Action Replay DS codes, with a list for each game.
 - Speed x2, x4 and x8. On computers, hold Tab for full speed and R to rewind up
   to 15 seconds.

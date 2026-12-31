@@ -86,11 +86,24 @@ pub enum Picked {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
     OpenPicker,
+    /// Ask where to put [`Store::export_file`], and copy it there.
+    KeepSaves,
+    /// Ask for a file of exported saves.
+    OpenSaves,
     /// Ask for a cheat code and its name, starting from these.
     AskCheat {
         code: String,
         name: String,
     },
+}
+
+/// What the file picker is open for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Asked {
+    Game,
+    /// Where to put the saves of so many games.
+    Export(usize),
+    Import,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -144,13 +157,14 @@ pub struct App {
     save: Option<PathBuf>,
     save_checked: Instant,
     screen: Screen,
-    /// Where Back from the library or the picker goes.
-    came_from: Screen,
+    asked: Asked,
     menu: Menu,
     cheats: Cheats,
     cheat_menu: Menu,
     /// "Remove game" was chosen once: the next time it is meant.
     removing: bool,
+    /// The same for "Import saves...".
+    importing: bool,
     library: Menu,
     library_roms: Vec<PathBuf>,
     /// Canvas rows under the status bar or the camera.
@@ -202,11 +216,6 @@ fn set_aside(file: &Path) -> std::io::Result<()> {
     std::fs::rename(file, free.expect("a free name"))
 }
 
-/// When a file was last written, if it is there.
-fn modified(path: &Path) -> Option<std::time::SystemTime> {
-    std::fs::metadata(path).and_then(|m| m.modified()).ok()
-}
-
 fn sound_label(on: bool) -> String {
     format!("Sound: {}", if on { "on" } else { "off" })
 }
@@ -226,11 +235,12 @@ impl App {
             save: None,
             save_checked: Instant::now(),
             screen: Screen::Library,
-            came_from: Screen::Library,
+            asked: Asked::Game,
             menu: Menu::new("Paused", Vec::new()),
             cheats: Cheats::default(),
             cheat_menu: Menu::new("Cheats", Vec::new()),
             removing: false,
+            importing: false,
             library: Menu::new("Games", Vec::new()),
             library_roms: Vec::new(),
             top: 0,
@@ -253,6 +263,8 @@ impl App {
             requests: Vec::new(),
             samples: Vec::new(),
         };
+        // Left behind if the app was closed while the file picker was open.
+        let _ = std::fs::remove_file(app.store.export_file());
         app.refresh_menu();
         app.refresh_library();
         if let Some(rom) = app.settings.rom.clone().filter(|r| r.exists()) {
@@ -352,6 +364,7 @@ impl App {
             p.file_stem()
                 .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
         }));
+        items.extend(["Export saves...", "Import saves..."].map(String::from));
         self.library.set_items(items);
     }
 
@@ -406,9 +419,7 @@ impl App {
             .unwrap_or_default();
         m.set_cheats(self.cheats.codes());
         let place = self.store.resume(rom);
-        // A save newer than the place kept: the app was killed since. Going
-        // back there would undo what was saved in the game.
-        let stale = modified(&save) > modified(&place);
+        let stale = self.store.place_is_old(rom);
         let aside = self.store.replaced(rom);
         if resume && keep && !stale && load_state(&mut m, &place, &aside).is_ok() {
             self.toast("Resumed where you left off");
@@ -828,10 +839,14 @@ impl App {
 
     /// The file picker closed.
     pub fn picked(&mut self, p: Picked) {
-        self.screen = self.came_from;
+        self.screen = Screen::Library;
+        if self.asked != Asked::Game {
+            return self.picked_saves(p);
+        }
         match p {
             Picked::File(path) => {
-                if !self.boot(&path, false) && self.machine.is_none() {
+                // Its place may still be here, from before it was removed.
+                if !self.boot(&path, true) && self.machine.is_none() {
                     // Not something this can run: do not keep the copy.
                     let _ = std::fs::remove_file(&path);
                 }
@@ -840,6 +855,57 @@ impl App {
             Picked::Cancelled => {}
             Picked::Failed(e) => self.toast(format!("Could not open that file: {e}")),
         }
+    }
+
+    /// The file picker closed, after "Export saves..." or "Import saves...".
+    fn picked_saves(&mut self, p: Picked) {
+        match (self.asked, p) {
+            (Asked::Export(games), Picked::File(_)) => {
+                self.toast(format!("Saves exported. Games: {games}"));
+            }
+            (Asked::Import, Picked::File(file)) => {
+                self.import_saves(&file);
+                let _ = std::fs::remove_file(file);
+            }
+            (_, Picked::Failed(e)) => self.toast(format!("That did not work: {e}")),
+            _ => {}
+        }
+        let _ = std::fs::remove_file(self.store.export_file());
+    }
+
+    fn export_saves(&mut self) {
+        if !self.keep_place() {
+            return;
+        }
+        match self.store.export() {
+            Ok(0) => self.toast("There are no saves yet"),
+            Ok(games) => self.ask(Asked::Export(games), Request::KeepSaves),
+            Err(e) => self.toast(format!("Saves not exported: {e}")),
+        }
+    }
+
+    fn import_saves(&mut self, file: &Path) {
+        // The game goes, or it would write its own save over the new one.
+        if !self.keep_place() {
+            return;
+        }
+        let rom = self.settings.rom.clone();
+        let playing = self.machine.take().is_some();
+        let message = match self.store.import(file) {
+            Ok(games) => format!("Saves imported. Games: {games}"),
+            Err(e) => format!("Saves not imported: {e}"),
+        };
+        if let Some(rom) = rom.filter(|_| playing) {
+            self.boot(&rom, true);
+            self.screen = Screen::Library;
+        }
+        self.toast(message);
+    }
+
+    fn ask(&mut self, asked: Asked, request: Request) {
+        self.asked = asked;
+        self.screen = Screen::Picking;
+        self.requests.push(request);
     }
 
     /// The dialog for a cheat closed: the code and the name, or nothing.
@@ -885,6 +951,11 @@ impl App {
     }
 
     fn menu_event(&mut self, e: Event) {
+        let games = self.library_roms.len();
+        let sure = match e {
+            Event::Activate(i) => std::mem::replace(&mut self.importing, i == games + 2),
+            _ => self.importing,
+        };
         match (self.screen, e) {
             (Screen::Menu, Event::Cancel) => self.play(),
             (Screen::Menu, Event::Activate(i)) => self.menu_item(i),
@@ -912,9 +983,16 @@ impl App {
                 }
             }
             (Screen::Library, Event::Activate(0)) => {
-                self.came_from = Screen::Library;
-                self.screen = Screen::Picking;
-                self.requests.push(Request::OpenPicker);
+                self.ask(Asked::Game, Request::OpenPicker);
+            }
+            (Screen::Library, Event::Activate(i)) if i == games + 1 => self.export_saves(),
+            (Screen::Library, Event::Activate(i)) if i == games + 2 => {
+                if sure || !self.store.has_saves() {
+                    self.importing = false;
+                    self.ask(Asked::Import, Request::OpenSaves);
+                } else {
+                    self.toast("Replaces saves you have. Tap again");
+                }
             }
             (Screen::Library, Event::Activate(i)) => {
                 if let Some(rom) = self.library_roms.get(i - 1).cloned() {
@@ -939,6 +1017,7 @@ impl App {
     }
 
     fn show_library(&mut self) {
+        self.importing = false;
         self.refresh_library();
         self.library.selected = 0;
         self.screen = Screen::Library;
@@ -1123,7 +1202,11 @@ impl App {
                 if !game {
                     self.draw_library();
                 }
-                self.banner("Pick a .nds or .zip file...");
+                self.banner(match self.asked {
+                    Asked::Game => "Pick a .nds or .zip file...",
+                    Asked::Export(_) => "Choose where to keep them...",
+                    Asked::Import => "Pick your file of saves...",
+                });
             }
         }
         let top = self.above();
@@ -1537,6 +1620,91 @@ mod tests {
         assert_eq!(save_file(&app, &rom), [2; 512]);
     }
 
+    /// Tap one of the items after the games.
+    fn choose_below(app: &mut App, item: &str) {
+        app.show_library();
+        tap_below(app, item);
+    }
+    fn tap_below(app: &mut App, item: &str) {
+        let i = app.library.items.iter().position(|m| m == item).unwrap();
+        app.menu_event(Event::Activate(i));
+    }
+
+    #[test]
+    fn saves_move_to_a_new_phone_with_the_place() {
+        let (dir, rom, mut app) = playing("export", WIDE);
+        game(&mut app).change_backup(&[1; 512]);
+        choose(&mut app, "Save state");
+        game(&mut app).change_backup(&[7; 512]);
+        (0..5).for_each(|_| game(&mut app).run_frame());
+        choose_below(&mut app, "Export saves...");
+        assert_eq!(app.take_requests(), [Request::KeepSaves]);
+        app.draw();
+        let file = dir.0.join("kept.zip");
+        std::fs::copy(app.store.export_file(), &file).unwrap();
+        app.picked(Picked::File(app.store.export_file()));
+        assert!(app.toast.as_ref().unwrap().0.ends_with("Games: 1"));
+        assert!(!app.store.export_file().exists());
+        assert_eq!((app.screen, frames(&app)), (Screen::Library, 5));
+
+        // The other phone has no game yet, and nothing to lose.
+        let new = temp_store("import");
+        let mut app = App::new(new.0.clone(), TALL);
+        choose_below(&mut app, "Export saves...");
+        assert_eq!(app.take_requests(), [], "there are none");
+        choose_below(&mut app, "Import saves...");
+        assert_eq!(app.take_requests(), [Request::OpenSaves]);
+        app.picked(Picked::File(file.clone()));
+        assert!(app.toast.as_ref().unwrap().0.ends_with("Games: 1"));
+        assert!(!file.exists() && app.machine.is_none());
+        let copy = new.0.join("roms/tiny.nds");
+        std::fs::copy(&rom, &copy).unwrap();
+        app.key(Key::South, true);
+        app.picked(Picked::File(copy));
+        assert_eq!((game(&mut app).backup()[0], frames(&app)), (7, 5));
+        choose(&mut app, "Load state");
+        assert_eq!(game(&mut app).backup(), [1; 512]);
+    }
+
+    #[test]
+    fn an_import_replaces_the_running_games_save_and_keeps_it_aside() {
+        let (dir, rom, mut app) = playing("replace", WIDE);
+        let file = dir.0.join("import.zip");
+        let mut zip = ezds::romzip::Writer::new(vec![]);
+        zip.add("saves/tiny.nds.sav", &[9; 512]).unwrap();
+        let zip = zip.finish().unwrap();
+        game(&mut app).change_backup(&[7; 512]);
+        game(&mut app).run_frame();
+        // The first tap only warns, also after something else was tapped.
+        assert!(app.write_save());
+        choose_below(&mut app, "Import saves...");
+        tap_below(&mut app, "Export saves...");
+        app.picked(Picked::Cancelled);
+        app.take_requests();
+        tap_below(&mut app, "Import saves...");
+        assert_eq!((app.take_requests(), app.screen), (vec![], Screen::Library));
+        tap_below(&mut app, "Import saves...");
+        assert_eq!(app.take_requests(), [Request::OpenSaves]);
+        // A bad file: the game goes on where it was.
+        std::fs::write(&file, b"no zip").unwrap();
+        app.picked(Picked::File(file.clone()));
+        assert!(app.toast.as_ref().unwrap().0.contains("not imported"));
+        assert_eq!((game(&mut app).backup()[0], frames(&app)), (7, 1));
+        // A good one: from the title, as the file has no place for it.
+        std::fs::write(&file, zip).unwrap();
+        app.asked = Asked::Import;
+        app.picked(Picked::File(file));
+        assert_eq!((game(&mut app).backup()[0], frames(&app)), (9, 0));
+        assert!(
+            !app.store.resume(&rom).exists(),
+            "that was the other save's"
+        );
+        app.suspend();
+        assert_eq!(save_file(&app, &rom), [9; 512]);
+        choose(&mut app, "Restore save");
+        assert_eq!(game(&mut app).backup(), [7; 512]);
+    }
+
     #[test]
     fn a_game_is_removed_only_when_asked_twice() {
         let (dir, rom, mut app) = playing("remove", WIDE);
@@ -1797,6 +1965,10 @@ mod tests {
             ppm(&mut app, "cheats");
             choose(&mut app, "Change game");
             ppm(&mut app, "library");
+            app.library.selected = app.library.items.len() - 1;
+            app.importing = false;
+            app.menu_event(Event::Activate(app.library.selected));
+            ppm(&mut app, "saves");
         }
     }
 }

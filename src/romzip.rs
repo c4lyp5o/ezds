@@ -1,9 +1,10 @@
-//! Reading a ROM file: a plain image, or the ROM inside a zip.
+//! Reading a ROM file: a plain image, or the ROM inside a zip. [`Writer`] makes
+//! zips, for the saves that the Android app exports.
 //!
 //! The zip reader takes stored and deflated entries (what ROM archives use),
 //! checks their CRC-32, and needs no crate: [`inflate`] is a small DEFLATE
 
-use std::path::Path;
+use std::{io::Write, path::Path};
 
 const MAX_ROM: usize = 512 * 1024 * 1024;
 
@@ -27,8 +28,41 @@ fn u32_at(b: &[u8], at: usize) -> Result<usize, String> {
     Ok(u32::from_le_bytes([s[0], s[1], s[2], s[3]]) as usize)
 }
 
-/// First DS image in the archive.
-pub fn unzip_rom(zip: &[u8]) -> Result<Vec<u8>, String> {
+/// A file in a zip.
+pub struct Entry<'a> {
+    pub name: &'a [u8],
+    pub size: usize,
+    method: usize,
+    crc: u32,
+    packed: usize,
+    local: usize,
+    zip: &'a [u8],
+}
+
+impl Entry<'_> {
+    pub fn read(&self) -> Result<Vec<u8>, String> {
+        let (zip, local) = (self.zip, self.local);
+        if zip.get(local..local + 4) != Some(b"PK\x03\x04") {
+            return Err("zip: bad local header".into());
+        }
+        let start = local + 30 + u16_at(zip, local + 26)? + u16_at(zip, local + 28)?;
+        let data = zip
+            .get(start..start + self.packed)
+            .ok_or("zip: truncated")?;
+        let out = match self.method {
+            0 => data.to_vec(),
+            8 => inflate(data, self.size)?,
+            m => return Err(format!("zip: compression method {m} is not supported")),
+        };
+        if out.len() != self.size || crc32(&out) != self.crc {
+            return Err("zip: damaged (CRC mismatch)".into());
+        }
+        Ok(out)
+    }
+}
+
+/// The files in a zip, in order. After an error there are no more.
+pub fn entries(zip: &[u8]) -> Result<impl Iterator<Item = Result<Entry<'_>, String>>, String> {
     // The end-of-central-directory record is in the last 64 KiB + 22 bytes
     // (it may be followed by a comment).
     let low = zip.len().saturating_sub(0xffff + 22);
@@ -36,47 +70,108 @@ pub fn unzip_rom(zip: &[u8]) -> Result<Vec<u8>, String> {
         .rev()
         .find(|&i| zip[i..].starts_with(b"PK\x05\x06"))
         .ok_or("zip: no central directory")?;
-    let entries = u16_at(zip, eocd + 10)?;
+    let mut left = u16_at(zip, eocd + 10)?;
     let mut at = u32_at(zip, eocd + 16)?;
-    for _ in 0..entries {
+    let mut next = move || {
         if zip.get(at..at + 4) != Some(b"PK\x01\x02") {
             return Err("zip: bad central directory".into());
         }
-        let method = u16_at(zip, at + 10)?;
-        let crc = u32_at(zip, at + 16)? as u32;
-        let packed = u32_at(zip, at + 20)?;
-        let size = u32_at(zip, at + 24)?;
         let name_len = u16_at(zip, at + 28)?;
-        let extra_len = u16_at(zip, at + 30)?;
-        let comment_len = u16_at(zip, at + 32)?;
-        let local = u32_at(zip, at + 42)?;
-        let name = zip
-            .get(at + 46..at + 46 + name_len)
-            .ok_or("zip: truncated")?;
-        at += 46 + name_len + extra_len + comment_len;
-        let lower = name.to_ascii_lowercase();
-        if !lower.ends_with(b".nds") {
+        let entry = Entry {
+            name: zip
+                .get(at + 46..at + 46 + name_len)
+                .ok_or("zip: truncated")?,
+            size: u32_at(zip, at + 24)?,
+            method: u16_at(zip, at + 10)?,
+            crc: u32_at(zip, at + 16)? as u32,
+            packed: u32_at(zip, at + 20)?,
+            local: u32_at(zip, at + 42)?,
+            zip,
+        };
+        at += 46 + name_len + u16_at(zip, at + 30)? + u16_at(zip, at + 32)?;
+        Ok(entry)
+    };
+    Ok(std::iter::from_fn(move || {
+        left = left.checked_sub(1)?;
+        let entry = next();
+        if entry.is_err() {
+            left = 0;
+        }
+        Some(entry)
+    }))
+}
+
+/// First DS image in the archive.
+pub fn unzip_rom(zip: &[u8]) -> Result<Vec<u8>, String> {
+    for entry in entries(zip)? {
+        let entry = entry?;
+        if !entry.name.to_ascii_lowercase().ends_with(b".nds") {
             continue;
         }
-        if size > MAX_ROM {
+        if entry.size > MAX_ROM {
             return Err("zip: the ROM inside is too large".into());
         }
-        if zip.get(local..local + 4) != Some(b"PK\x03\x04") {
-            return Err("zip: bad local header".into());
-        }
-        let start = local + 30 + u16_at(zip, local + 26)? + u16_at(zip, local + 28)?;
-        let data = zip.get(start..start + packed).ok_or("zip: truncated")?;
-        let out = match method {
-            0 => data.to_vec(),
-            8 => inflate(data, size)?,
-            m => return Err(format!("zip: compression method {m} is not supported")),
-        };
-        if out.len() != size || crc32(&out) != crc {
-            return Err("zip: the ROM inside is damaged (CRC mismatch)".into());
-        }
-        return Ok(out);
+        return entry
+            .read()
+            .map_err(|e| e.replace("zip: damaged", "zip: the ROM inside is damaged"));
     }
     Err("zip: no .nds file inside".into())
+}
+
+/// Writes a zip whose files are stored as they are.
+pub struct Writer<W> {
+    out: W,
+    at: u32,
+    count: u16,
+    central: Vec<u8>,
+}
+
+impl<W: Write> Writer<W> {
+    pub fn new(out: W) -> Self {
+        Self {
+            out,
+            at: 0,
+            count: 0,
+            central: vec![],
+        }
+    }
+
+    pub fn add(&mut self, name: &str, data: &[u8]) -> std::io::Result<()> {
+        let full = || std::io::Error::other("too much for a zip");
+        let size = u32::try_from(data.len()).map_err(|_| full())?;
+        // Versions, UTF-8 names, stored, and the first day that zips know.
+        let mut about = vec![20, 0, 0, 8, 0, 0, 0, 0, 0x21, 0];
+        about.extend(crc32(data).to_le_bytes());
+        about.extend([size.to_le_bytes(); 2].concat());
+        about.extend(u16::try_from(name.len()).map_err(|_| full())?.to_le_bytes());
+        about.extend([0, 0]);
+        let local = [b"PK\x03\x04", &about[..], name.as_bytes()].concat();
+        let end = self.at.checked_add(local.len() as u32);
+        let end = end.and_then(|end| end.checked_add(size)).ok_or_else(full)?;
+        let count = self.count.checked_add(1).ok_or_else(full)?;
+        self.out.write_all(&local)?;
+        self.out.write_all(data)?;
+        self.central.extend(b"PK\x01\x02\x14\0");
+        self.central.extend(about);
+        self.central.extend([0; 10]);
+        self.central.extend(self.at.to_le_bytes());
+        self.central.extend(name.as_bytes());
+        (self.at, self.count) = (end, count);
+        Ok(())
+    }
+
+    /// Write the list of files, and give back what it was written to.
+    pub fn finish(mut self) -> std::io::Result<W> {
+        self.out.write_all(&self.central)?;
+        self.out.write_all(b"PK\x05\x06\0\0\0\0")?;
+        self.out
+            .write_all(&[self.count.to_le_bytes(); 2].concat())?;
+        self.out
+            .write_all(&(self.central.len() as u32).to_le_bytes())?;
+        self.out.write_all(&self.at.to_le_bytes())?;
+        self.out.write_all(&[0, 0])?;
+        Ok(self.out)
+    }
 }
 
 /// CRC-32 (IEEE), as zip uses.
@@ -423,6 +518,28 @@ mod tests {
         let at = bad.windows(4).position(|w| w == b"GB!\0").unwrap();
         bad[at] ^= 1;
         assert!(unzip_rom(&bad).unwrap_err().contains("CRC"));
+    }
+
+    #[test]
+    fn a_written_zip_reads_back() {
+        let files: [(&str, &[u8]); 3] = [("a/Pokémon.sav", b"hello"), ("b", b""), ("c", &[7; 999])];
+        let mut writer = Writer::new(vec![]);
+        for (name, data) in files {
+            writer.add(name, data).unwrap();
+        }
+        let zip = writer.finish().unwrap();
+        let read: Vec<_> = entries(&zip)
+            .unwrap()
+            .map(|e| e.unwrap())
+            .map(|e| (e.name, e.read().unwrap()))
+            .collect();
+        for ((name, data), (n, d)) in files.iter().zip(&read) {
+            assert_eq!((name.as_bytes(), *data), (*n, &d[..]));
+        }
+        assert_eq!(read.len(), 3);
+        for cut in [1, 30, zip.len() / 2, zip.len() - 1] {
+            assert!(entries(&zip[..cut]).is_err(), "cut at {cut}");
+        }
     }
 
     #[test]

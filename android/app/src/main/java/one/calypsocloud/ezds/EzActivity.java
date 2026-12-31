@@ -7,6 +7,7 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.text.InputType;
 import android.view.Display;
@@ -19,23 +20,32 @@ import android.widget.LinearLayout;
 import android.window.OnBackInvokedDispatcher;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.text.SimpleDateFormat;
+import java.util.Date;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * The emulator runs in native code (Rust, libezds_android.so). This class
  * only adds what native code cannot do itself: full screen, the system file
- * picker for choosing ROMs, and a dialog to type or paste a cheat code into.
- * Native code calls {@link #openRom()} or {@link #askCheat} and polls
- * {@link #takePicked()} or {@link #takeCheat()}, and polls {@link #takeBack()} for the Back
+ * picker for ROMs and for files of saves, and a dialog to type or paste a cheat
+ * code into. Native code calls {@link #openRom()}, {@link #keepSaves()},
+ * {@link #openSaves()} or {@link #askCheat} and polls {@link #takePicked()} or {@link #takeCheat()}, and polls {@link #takeBack()} for the Back
  * button (Android 13 and newer no longer send it as a key event).
  */
 public class EzActivity extends NativeActivity {
     private static final int PICK_ROM = 1;
+    private static final int KEEP_SAVES = 2;
+    private static final int PICK_SAVES = 3;
+    /** What native code wrote for {@link #keepSaves()}. */
+    private static final String EXPORT = "export.zip";
+    /** Some states for each of a hundred games. */
+    private static final long MAX_SAVES = 1L << 30;
     /** The largest DS cartridge; anything bigger is no game. */
     private static final long MAX_ROM = 513L << 20;
 
@@ -156,13 +166,29 @@ public class EzActivity extends NativeActivity {
 
     /** Called from native code: show the system file picker. */
     public void openRom() {
+        // DS ROMs have no registered type, so offer every file.
+        ask(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*"), PICK_ROM);
+    }
+
+    /** Called from native code: ask where to copy the exported saves to. */
+    public void keepSaves() {
+        String day = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new Date());
+        ask(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/zip")
+                .putExtra(Intent.EXTRA_TITLE, "ezds-saves-" + day + ".zip"), KEEP_SAVES);
+    }
+
+    /** Called from native code: ask for a file of exported saves. */
+    public void openSaves() {
+        // Some apps give a zip another type.
+        ask(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*"), PICK_SAVES);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void ask(Intent i, int request) {
         runOnUiThread(() -> {
-            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
-            // DS ROMs have no registered type, so offer every file.
-            i.setType("*/*");
             try {
-                startActivityForResult(i, PICK_ROM);
+                startActivityForResult(i, request);
             } catch (RuntimeException e) {
                 picked = "!no file picker on this device";
             }
@@ -230,7 +256,7 @@ public class EzActivity extends NativeActivity {
     @SuppressWarnings("deprecation")
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request != PICK_ROM) {
+        if (request != PICK_ROM && request != KEEP_SAVES && request != PICK_SAVES) {
             return;
         }
         Uri uri = data == null ? null : data.getData();
@@ -239,16 +265,55 @@ public class EzActivity extends NativeActivity {
             return;
         }
         // Copying can take a moment on slow storage: not on the UI thread.
-        new Thread(() -> picked = copy(uri)).start();
+        new Thread(() -> picked = carry(request, uri)).start();
+    }
+
+    private String carry(int request, Uri uri) {
+        switch (request) {
+            case KEEP_SAVES:
+                return export(uri);
+            case PICK_SAVES:
+                return copy(uri, new File(getFilesDir(), "import.zip"), MAX_SAVES, "too large");
+            default:
+                return copyRom(uri);
+        }
+    }
+
+    /** Copy the exported saves to the chosen place. */
+    private String export(Uri uri) {
+        File from = new File(getFilesDir(), EXPORT);
+        try (InputStream in = new FileInputStream(from);
+             OutputStream os = getContentResolver().openOutputStream(uri, "wt")) {
+            if (os == null) {
+                throw new IOException("cannot write there");
+            }
+            byte[] buf = new byte[1 << 16];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                os.write(buf, 0, n);
+            }
+        } catch (IOException | RuntimeException e) {
+            try {
+                // Half a file would look like a good one.
+                DocumentsContract.deleteDocument(getContentResolver(), uri);
+            } catch (IOException | RuntimeException ignored) {
+                // Then it stays; the message says that it failed.
+            }
+            return "!" + e.getMessage();
+        }
+        return from.getAbsolutePath();
     }
 
     /** Copy the chosen file into the app's ROM folder; returns its path. */
-    private String copy(Uri uri) {
+    private String copyRom(Uri uri) {
         File dir = new File(getFilesDir(), "roms");
         if (!dir.isDirectory() && !dir.mkdirs()) {
             return "!cannot create " + dir;
         }
-        File out = new File(dir, displayName(uri));
+        return copy(uri, new File(dir, displayName(uri)), MAX_ROM, "too large for a DS ROM");
+    }
+
+    private String copy(Uri uri, File out, long most, String tooLarge) {
         try (InputStream in = getContentResolver().openInputStream(uri);
              OutputStream os = new FileOutputStream(out)) {
             if (in == null) {
@@ -259,8 +324,8 @@ public class EzActivity extends NativeActivity {
             int n;
             while ((n = in.read(buf)) > 0) {
                 total += n;
-                if (total > MAX_ROM) {
-                    throw new IOException("too large for a DS ROM");
+                if (total > most) {
+                    throw new IOException(tooLarge);
                 }
                 os.write(buf, 0, n);
             }

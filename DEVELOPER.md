@@ -213,6 +213,11 @@ back, and the front ends write it to the save file. They load with
 `<game>.sav.replaced`. `Console::swap_backup` changes the two and starts the
 game again.
 
+The Android app exports saves, states, places and cheats as one zip
+(`android/src/store.rs`), with the folders and names that they have in the app.
+An import checks the whole zip before it writes anything. A place older than its
+save is not exported: the import would make it the newer one.
+
 ## Which games run
 
 ezds loads the two programs that a ROM names and starts them on its built-in
