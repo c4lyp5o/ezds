@@ -67,6 +67,8 @@ pub struct Scene {
     pub raster: Raster,
     /// The graphics chip, when it draws the 3D.
     pub fine: Option<Fine>,
+    /// It is at work on a picture, and whether the software drew that too.
+    pub started: Option<bool>,
     /// Its part of display captures, from the first one on.
     pub kept: Option<Kept>,
     pub capturing: bool,
@@ -86,6 +88,7 @@ impl Default for Scene {
             maps: Map::all(&[0; 0x250]),
             raster: Raster::default(),
             fine: None,
+            started: None,
             kept: None,
             capturing: false,
             waiting: vec![],
@@ -168,6 +171,7 @@ impl Scene {
             }
             Work::Line(y) => {
                 self.draw_waiting(picture);
+                self.settle_3d();
                 ppu::line(self, picture, y);
             }
             Work::Finish => return true,
@@ -196,6 +200,7 @@ impl Scene {
         if waiting.is_empty() {
             return;
         }
+        self.settle_3d();
         let seen = self.seen();
         let threads = if waiting.len() < FEW {
             1
@@ -331,6 +336,42 @@ impl Drawing {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Lines that wait for others, and lines of a display capture.
+    #[test]
+    fn lines_wait_for_the_graphics_chip() {
+        for capturing in [false, true] {
+            let mut scene = Scene {
+                fine: Some(Fine::blank(2)),
+                ..Scene::default()
+            };
+            let mut picture = Picture::default();
+            let buffer = Picture {
+                pixels: vec![0; 256 * 384],
+                ..Picture::default()
+            };
+            scene.take(Work::Start(buffer), &mut picture);
+            let mut now = Box::new(Now::default());
+            // Only 3D, and nothing on the second engine: that would be white
+            // if it were off.
+            now.io[0x1002] = 1;
+            now.io[..4].copy_from_slice(&(1u32 << 16 | 1 << 8 | 1 << 3).to_le_bytes());
+            now.io[0x304..0x306].copy_from_slice(&0x820fu16.to_le_bytes());
+            let again = Now {
+                io: now.io,
+                ..Now::default()
+            };
+            scene.take(Work::Registers(now, capturing), &mut picture);
+            scene.take(Work::Polygons(Arc::default(), 0), &mut picture);
+            scene.take(Work::Registers(Box::new(again), capturing), &mut picture);
+            scene.take(Work::Line(0), &mut picture);
+            scene.take(Work::Finish, &mut picture);
+            let white = |p: &u32| p & 0xff_ffff == 0xff_ffff;
+            assert!(picture.fine.iter().any(white), "capturing: {capturing}");
+            let reduced = scene.raster.pixels[0].alpha == 31;
+            assert_eq!(reduced, !capturing, "the software's own");
+        }
+    }
 
     /// Registers, palettes and tiles change on the way down the screen.
     #[test]

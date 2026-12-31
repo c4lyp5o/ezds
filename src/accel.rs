@@ -35,8 +35,10 @@ pub struct Work<'a> {
 }
 
 pub trait Renderer {
-    /// Draw a picture. `out` has room for all its dots.
-    fn draw(&mut self, work: &Work, out: &mut [Pixel]);
+    /// Start on a picture. It may go on by itself after this returns.
+    fn start(&mut self, work: &Work);
+    /// Wait for the picture started last. `out` has room for all its dots.
+    fn finish(&mut self, out: &mut [Pixel]);
 }
 
 /// The graphics chip at work, and its last picture.
@@ -120,22 +122,38 @@ impl Fine {
         raster.pixels.iter().zip(&out).filter(same).count() >= out.len() / 100 * 95
     }
 
-    /// One that draws nothing.
+    /// One whose pictures are all white.
     #[cfg(test)]
     pub fn blank(scale: usize) -> Self {
-        struct Nothing;
-        impl Renderer for Nothing {
-            fn draw(&mut self, _: &Work, _: &mut [Pixel]) {}
+        struct White;
+        impl Renderer for White {
+            fn start(&mut self, _: &Work) {}
+            fn finish(&mut self, out: &mut [Pixel]) {
+                out.fill(Pixel {
+                    color: [63; 3],
+                    alpha: 31,
+                });
+            }
         }
         Self {
-            renderer: Box::new(Nothing),
+            renderer: Box::new(White),
             scale,
             pixels: vec![Pixel::default(); WIDTH * HEIGHT * scale * scale],
         }
     }
 
+    /// Start on a picture. `pixels` has it after [`Self::finish`].
+    pub fn start(&mut self, work: &Work) {
+        self.renderer.start(work);
+    }
+
+    pub fn finish(&mut self) {
+        self.renderer.finish(&mut self.pixels);
+    }
+
     pub fn draw(&mut self, work: &Work) {
-        self.renderer.draw(work, &mut self.pixels);
+        self.start(work);
+        self.finish();
     }
 
     /// The picture at the console's own size: the dot in the middle of each
@@ -219,10 +237,12 @@ fn the_setting_goes_round() {
 fn a_chip_that_draws_wrong_is_noticed() {
     struct Chip(Raster, fn(Pixel) -> Pixel);
     impl Renderer for Chip {
-        fn draw(&mut self, work: &Work, out: &mut [Pixel]) {
+        fn start(&mut self, work: &Work) {
             self.0.images.copy_from_slice(work.images);
             self.0.palettes.copy_from_slice(work.palettes);
             self.0.draw(work.io, work.polygons, work.mode);
+        }
+        fn finish(&mut self, out: &mut [Pixel]) {
             for (i, to) in out.iter_mut().enumerate() {
                 let (x, y) = (i % (WIDTH * 2), i / (WIDTH * 2));
                 *to = self.1(self.0.pixels[y / 2 * WIDTH + x / 2]);

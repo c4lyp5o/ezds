@@ -228,20 +228,30 @@ impl Scene {
         self.maps[View::TexImage as usize].copy(&self.vram, &mut raster.images);
         self.maps[View::TexPal as usize].copy(&self.vram, &mut raster.palettes);
         if let Some(fine) = &mut self.fine {
-            fine.draw(&Work {
+            fine.start(&Work {
                 io: &self.now.io,
                 images: &raster.images,
                 palettes: &raster.palettes,
                 polygons,
                 mode,
             });
+            self.started = Some(self.capturing);
             if !self.capturing {
-                fine.reduce(&mut raster.pixels);
                 return;
             }
         }
         // A program can read a captured picture, so that is always this one.
         raster.draw(&self.now.io, polygons, mode);
+    }
+
+    /// Wait for the graphics chip, if it is at work on a picture.
+    pub fn settle_3d(&mut self) {
+        if let (Some(captured), Some(fine)) = (self.started.take(), &mut self.fine) {
+            fine.finish();
+            if !captured {
+                fine.reduce(&mut self.raster.pixels);
+            }
+        }
     }
 }
 

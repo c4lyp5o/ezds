@@ -96,9 +96,11 @@ game can read back always comes from it.
 
 ### On a graphics chip
 
-`accel::Renderer` has one operation: draw a picture from the polygons, the
-registers and video memory. `hard` does it 2 or 4 times finer each way, and reads
-the result back. `ppu` then mixes it with the 2D layers.
+`accel::Renderer` has two operations: start on a picture from the polygons, the
+registers and video memory, and wait for it. `hard` draws it 2 or 4 times finer
+each way. The chip works while the drawing thread goes on, and the thread waits
+for the result when it draws the first lines. `ppu` then mixes it with the 2D
+layers.
 
 Games with 3D on both screens draw them in turns and show a capture of the one
 that waits. `Kept` remembers the finer dots of a capture by their place in video

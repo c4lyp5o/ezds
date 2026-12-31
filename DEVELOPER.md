@@ -284,9 +284,9 @@ With 3D on the graphics chip, on an i7-9700 with its Intel UHD 630:
 
 | Scene | Off | 2x | 4x |
 | --- | --- | --- | --- |
-| New Super Mario Bros. | 3.9-4.2 | 6.0 | 9.6 |
-| Mario Kart DS | 6.8 | 6.0-8.0 | 16.5-19.8 |
-| Super Mario 64 DS, title | 6.4 | 6.5 | 12.6 |
+| New Super Mario Bros. | 4.0-4.1 | 4.6-4.7 | 6.2-6.3 |
+| Mario Kart DS | 5.7 | 6.3-6.4 | 10.3-10.5 |
+| Super Mario 64 DS, title | 4.1-4.2 | 5.5-6.0 | 12.6 |
 
 These are averages; nobody has measured the slowest frames, or a phone.
 [Speed notes](docs/notes/speed.md) has what made the difference, what did not,

@@ -8,6 +8,10 @@
 //! Textures are read straight from a copy of video memory, so there is nothing
 //! to decode or to keep.
 //!
+//! A program that sets the depth itself has to color what is hidden, too. So the
+//! chip works out the depth where it can. By w it cannot, but it can do 1 -
+//! near / w, which has the same order: see [`near`].
+//!
 //! The stencil has the polygon number in its low six bits, [`GLASS`] when a
 //! translucent polygon was last, and [`SHADOW`] where a shadow may fall.
 use glow::{Context as Gl, HasContext, PixelPackData, PixelUnpackData};
@@ -24,8 +28,9 @@ const SHADOW: i32 = 0x80;
 /// Everything in the stencil but the shadow.
 const NUMBER: u32 = 0x7f;
 
-/// The copies of texture and palette memory: bytes in a row, rows.
-const IMAGES: (usize, usize) = (1024, 512);
+/// The copies of texture and palette memory, two bytes in a dot: bytes in a
+/// row, rows.
+const IMAGES: (usize, usize) = (2048, 256);
 const PALETTES: (usize, usize) = (512, 192);
 /// Rows compared and sent at once.
 const ROWS: usize = 32;
@@ -111,20 +116,22 @@ void main() {
 const READ: &str = "
 uniform highp usampler2D images;
 uniform highp usampler2D palettes;
-int image(int at) {
-    at &= 0x7ffff;
+// Two bytes, from an even place.
+int pair(int at) {
+    at = at >> 1 & 0x3ffff;
     return int(texelFetch(images, ivec2(at & 1023, at >> 10), 0).r);
+}
+int image(int at) {
+    return pair(at) >> ((at & 1) * 8) & 255;
 }
 ivec3 color5(int c) {
     ivec3 v = ivec3(c, c >> 5, c >> 10) & 31;
     return v * 2 + ivec3(notEqual(v, ivec3(0)));
 }
 ivec3 entry(int at) {
-    at &= ~1;
     if (at >= 0x18000) return ivec3(0);
-    ivec2 p = ivec2(at & 511, at >> 9);
-    int low = int(texelFetch(palettes, p, 0).r);
-    return color5(low | int(texelFetch(palettes, p + ivec2(1, 0), 0).r) << 8);
+    at >>= 1;
+    return color5(int(texelFetch(palettes, ivec2(at & 255, at >> 8), 0).r));
 }";
 
 /// The picture's parts: the color with its weight already in, and how much
@@ -143,8 +150,11 @@ flat in uvec3 v_info;
 uniform int control;
 uniform int least_alpha;
 uniform ivec3 toon[32];
+#ifdef DEPTH
 uniform bool by_w;
+uniform float near;
 uniform float nearer;
+#endif
 // 0: every dot, for the shape only. 1: solid ones. 2: the others.
 uniform int only;
 int wrap(int v, int size, int shift) {
@@ -161,7 +171,7 @@ ivec4 block(int x, int y, int base, int width, int palette) {
     int at = base + (y / 4 * (width / 4) + x / 4) * 4;
     int index = image(at + y % 4) >> (x % 4 * 2) & 3;
     int about = 0x20000 + (at & 0x1ffff) / 2 + ((at & 0x40000) != 0 ? 0x10000 : 0);
-    about = image(about) | image(about + 1) << 8;
+    about = pair(about);
     palette += (about & 0x3fff) * 4;
     int mode = about >> 14;
     if (index < 2 || index == 2 && (mode & 1) == 0 || index == 3 && mode == 2)
@@ -191,12 +201,17 @@ ivec4 texel(int format) {
         int v = image(base + at);
         return ivec4(entry(palette + (v & 7) * 2), v >> 3);
     }
-    int c = image(base + at * 2) | image(base + at * 2 + 1) << 8;
+    int c = pair(base + at * 2);
     return ivec4(color5(c), (c & 0x8000) != 0 ? 31 : 0);
 }
 void main() {
+#ifdef DEPTH
     float depth = by_w ? 1.0 / gl_FragCoord.w / 16777216.0 : gl_FragCoord.z;
-    gl_FragDepth = clamp(depth - nearer, 0.0, 1.0);
+    depth -= nearer;
+    // What the chip works out may differ in the last bits.
+    if (near > 0.0) depth = 1.0 - near / max(depth, near) - (nearer > 0.0 ? 2.0 / 16777216.0 : 0.0);
+    gl_FragDepth = clamp(depth, 0.0, 1.0);
+#endif
     // In this order: the Android emulator numbers them as they are first used.
     out_color = vec4(0.0);
     out_weight = vec4(0.0);
@@ -244,16 +259,18 @@ int behind() {
 /// That picture and its depths.
 const REAR: &str = "
 uniform float number;
+uniform float near;
 void main() {
     int at = behind();
-    int c = image(0x40000 + at) | image(0x40001 + at) << 8;
-    int z = image(0x60000 + at) | image(0x60001 + at) << 8;
+    int c = pair(0x40000 + at);
+    int z = pair(0x60000 + at);
     float there = (c & 0x8000) != 0 ? 1.0 : 0.0;
     out_color = vec4(vec3(color5(c)) / 63.0 * there, there);
     out_weight = vec4(there, 0.0, 0.0, 1.0);
     out_about = vec4(number, 0.0, 0.0, (z & 0x8000) != 0 ? 0.0 : 1.0);
     z &= 0x7fff;
-    gl_FragDepth = float(z * 0x200 + (z == 0x7fff ? 0x1ff : 0)) / 16777216.0;
+    float depth = float(z * 0x200 + (z == 0x7fff ? 0x1ff : 0)) / 16777216.0;
+    gl_FragDepth = near > 0.0 ? 1.0 - near / max(depth, near) : depth;
 }";
 
 /// Marks the dots of a solid polygon that is in front of another one.
@@ -287,6 +304,7 @@ uniform int control;
 uniform ivec3 rear;
 uniform ivec4 tint;
 uniform int offset;
+uniform float near;
 uniform int density[32];
 void main() {
     ivec2 at = ivec2(gl_FragCoord.xy);
@@ -299,8 +317,7 @@ void main() {
     if (weight > 0.0) color = ivec3(max(min(c.rgb / weight, 1.0) * 63.0 - dropped, 0.0) + 0.5);
     else if ((control & 0x4000) != 0) {
         // Fog shows the color of what is transparent.
-        int from = 0x40000 + behind();
-        color = color5(image(from) | image(from + 1) << 8);
+        color = color5(pair(0x40000 + behind()));
     }
     int alpha = max(int(c.a * 32.0 + 0.5) - 1, 0);
     if ((control & 32) != 0) {
@@ -308,7 +325,9 @@ void main() {
         if (mark.a > 0.5) color = ivec3(mark.rgb * 63.0 + 0.5);
     }
     if ((control & 128) != 0 && texelFetch(about, at, 0).a < 0.5) {
-        int depth = int(texelFetch(depths, at, 0).r * 32768.0);
+        float there = texelFetch(depths, at, 0).r;
+        if (near > 0.0) there = min(near / max(1.0 - there, near), 1.0);
+        int depth = int(there * 32768.0);
         int size = max(0x400 >> (control >> 8 & 15), 1);
         int past = min(depth, 32767) - offset + 32768 * size;
         int i = past / size - 32768 - 1, part = past % size;
@@ -326,8 +345,17 @@ struct Target {
     textures: Vec<glow::Texture>,
 }
 
+/// The program for polygons, and where its uniforms that change within a
+/// picture are.
+struct Draw {
+    program: glow::Program,
+    only: Option<glow::UniformLocation>,
+    nearer: Option<glow::UniformLocation>,
+}
+
 struct Programs {
-    draw: glow::Program,
+    /// Without a depth of its own, and with it.
+    draw: [Draw; 2],
     rear: glow::Program,
     edges: glow::Program,
     finish: glow::Program,
@@ -338,9 +366,8 @@ pub struct Hard {
     gl: Gl,
     scale: usize,
     programs: Programs,
-    /// Where the uniforms that change within a picture are.
-    only: Option<glow::UniformLocation>,
-    nearer: Option<glow::UniformLocation>,
+    /// What [`near`] gives for this picture.
+    near: f32,
     corners: (glow::VertexArray, glow::Buffer),
     /// For programs that make their own corners.
     nothing: glow::VertexArray,
@@ -376,7 +403,7 @@ unsafe fn program(gl: &Gl, vertex: &str, fragment: &str) -> Result<glow::Program
             (glow::FRAGMENT_SHADER, fragment),
         ] {
             let shader = gl.create_shader(kind)?;
-            let read = if text.contains("image(") { READ } else { "" };
+            let read = if text.contains("pair(") { READ } else { "" };
             let behind = if text.contains("behind(") { BEHIND } else { "" };
             let parts = if text.contains("out_weight") {
                 PARTS
@@ -422,7 +449,7 @@ unsafe fn program(gl: &Gl, vertex: &str, fragment: &str) -> Result<glow::Program
 unsafe fn texture(gl: &Gl, w: usize, h: usize, format: u32) -> Result<glow::Texture, String> {
     let (order, kind) = match format {
         glow::DEPTH24_STENCIL8 => (glow::DEPTH_STENCIL, glow::UNSIGNED_INT_24_8),
-        glow::R8UI => (glow::RED_INTEGER, glow::UNSIGNED_BYTE),
+        glow::R16UI => (glow::RED_INTEGER, glow::UNSIGNED_SHORT),
         _ => (glow::RGBA, glow::UNSIGNED_BYTE),
     };
     unsafe {
@@ -510,8 +537,16 @@ impl Hard {
                 ));
             }
             let (w, h) = (WIDTH * scale, HEIGHT * scale);
+            let draw = |head: &str| {
+                let program = program(&gl, VERTEX, &format!("{head}{DRAW}"))?;
+                Ok::<_, String>(Draw {
+                    program,
+                    only: gl.get_uniform_location(program, "only"),
+                    nearer: gl.get_uniform_location(program, "nearer"),
+                })
+            };
             let programs = Programs {
-                draw: program(&gl, VERTEX, DRAW)?,
+                draw: [draw("")?, draw("\n#define DEPTH\n")?],
                 rear: program(&gl, WHOLE, REAR)?,
                 edges: program(&gl, WHOLE, EDGES)?,
                 finish: program(&gl, WHOLE, FINISH)?,
@@ -521,8 +556,14 @@ impl Hard {
             let parts = Target::new(&gl, w, h, &[RGBA, RGBA, RGBA, glow::DEPTH24_STENCIL8])?;
             let marks = Target::new(&gl, w, h, &[RGBA])?;
             let finished = Target::new(&gl, w, h, &[RGBA])?;
-            let images = texture(&gl, IMAGES.0, IMAGES.1, glow::R8UI)?;
-            let palettes = texture(&gl, PALETTES.0, PALETTES.1, glow::R8UI)?;
+            // The chip copies the finished picture here, while others work. It
+            // stays bound.
+            let copy = gl.create_buffer()?;
+            gl.bind_buffer(glow::PIXEL_PACK_BUFFER, Some(copy));
+            let size = (w * h * size_of::<Pixel>()) as i32;
+            gl.buffer_data_size(glow::PIXEL_PACK_BUFFER, size, glow::STREAM_READ);
+            let images = texture(&gl, IMAGES.0 / 2, IMAGES.1, glow::R16UI)?;
+            let palettes = texture(&gl, PALETTES.0 / 2, PALETTES.1, glow::R16UI)?;
 
             let corners = (gl.create_vertex_array()?, gl.create_buffer()?);
             gl.bind_vertex_array(Some(corners.0));
@@ -541,8 +582,7 @@ impl Hard {
             gl.pixel_store_i32(glow::PACK_ALIGNMENT, 1);
             gl.viewport(0, 0, w as i32, h as i32);
             Ok(Self {
-                only: gl.get_uniform_location(programs.draw, "only"),
-                nearer: gl.get_uniform_location(programs.draw, "nearer"),
+                near: 0.0,
                 gl,
                 scale,
                 programs,
@@ -588,10 +628,10 @@ impl Hard {
                             0,
                             0,
                             (i * ROWS) as i32,
-                            w as i32,
+                            (w / 2) as i32,
                             (new.len() / w) as i32,
                             glow::RED_INTEGER,
-                            glow::UNSIGNED_BYTE,
+                            glow::UNSIGNED_SHORT,
                             PixelUnpackData::Slice(Some(new)),
                         );
                     }
@@ -606,10 +646,11 @@ impl Hard {
         self.vertices.reserve(1);
         self.batches.clear();
         let order = crate::raster::in_order(work.polygons, work.mode);
+        self.near = near(work);
         let shadows = order.iter().any(|p| p.attr >> 4 & 3 == 3);
         for p in order {
             let start = self.vertices.len();
-            triangles(p, &mut self.vertices);
+            triangles(p, self.near, &mut self.vertices);
             let end = self.vertices.len();
             let kind = Kind::new(p, shadows);
             match self.batches.last_mut() {
@@ -641,6 +682,13 @@ impl Hard {
         }
     }
 
+    unsafe fn send_near(&self, program: glow::Program) {
+        unsafe {
+            let at = self.gl.get_uniform_location(program, "near");
+            self.gl.uniform_1_f32(at.as_ref(), self.near);
+        }
+    }
+
     unsafe fn clear(&self, work: &Work) {
         let gl = &self.gl;
         let rear = half(work.io, 0x350) | half(work.io, 0x352) << 16;
@@ -650,6 +698,10 @@ impl Hard {
         let [r, g, b] = color(rear).map(|c| c as f32 / 63.0 * there);
         let far = half(work.io, 0x354) & 0x7fff;
         let far = far * 0x200 + if far == 0x7fff { 0x1ff } else { 0 };
+        let mut far = far as f32 / 16_777_216.0;
+        if self.near > 0.0 {
+            far = 1.0 - self.near / far.max(self.near);
+        }
         let fogless = if rear & 0x8000 != 0 { 0.0 } else { 1.0 };
         unsafe {
             gl.color_mask(true, true, true, true);
@@ -661,18 +713,14 @@ impl Hard {
             gl.clear_buffer_f32_slice(glow::COLOR, 1, &[there, 0.0, 0.0, 1.0]);
             let about = [number as f32 / 63.0, 0.0, 0.0, fogless];
             gl.clear_buffer_f32_slice(glow::COLOR, 2, &about);
-            gl.clear_buffer_depth_stencil(
-                glow::DEPTH_STENCIL,
-                0,
-                far as f32 / 16_777_216.0,
-                number,
-            );
+            gl.clear_buffer_depth_stencil(glow::DEPTH_STENCIL, 0, far, number);
             if half(work.io, 0x60) & 0x4000 != 0 {
                 let program = self.programs.rear;
                 gl.use_program(Some(program));
                 self.behind(program, work);
                 let at = gl.get_uniform_location(program, "number");
                 gl.uniform_1_f32(at.as_ref(), number as f32 / 63.0);
+                self.send_near(program);
                 gl.enable(glow::DEPTH_TEST);
                 gl.depth_func(glow::ALWAYS);
                 gl.disable(glow::STENCIL_TEST);
@@ -687,24 +735,31 @@ impl Hard {
         let control = half(work.io, 0x60);
         let mut masking = false;
         let mut outlined = control & 32 == 0;
+        // Which program is in use.
+        let mut using = None;
         unsafe {
             gl.bind_vertex_array(Some(self.corners.0));
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.corners.1));
             gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes(&self.vertices), glow::STREAM_DRAW);
-            self.prepare(work, control);
             for (kind, range) in &self.batches {
                 if kind.clear && !outlined {
                     outlined = true;
                     self.outline(work);
-                    self.prepare(work, control);
+                    using = None;
+                }
+                let sets_depth = kind.equal || work.mode & 2 != 0 && self.near == 0.0;
+                let program = &self.programs.draw[usize::from(sets_depth)];
+                if using != Some(sets_depth) {
+                    using = Some(sets_depth);
+                    self.prepare(work, control, program.program);
                 }
                 let draw = |only: i32| {
-                    gl.uniform_1_i32(self.only.as_ref(), only);
+                    gl.uniform_1_i32(program.only.as_ref(), only);
                     gl.draw_arrays(glow::TRIANGLES, range.start as i32, range.len() as i32);
                 };
                 let show = |on: bool| gl.color_mask(on, on, on, on);
                 let nearer = if kind.equal { 0x200 as f32 } else { 0.0 };
-                gl.uniform_1_f32(self.nearer.as_ref(), nearer / 16_777_216.0);
+                gl.uniform_1_f32(program.nearer.as_ref(), nearer / 16_777_216.0);
                 let test = if kind.equal { glow::LEQUAL } else { glow::LESS };
                 gl.depth_func(test);
                 if kind.how == How::Mask {
@@ -771,9 +826,8 @@ impl Hard {
     }
 
     /// The program and settings for polygons.
-    unsafe fn prepare(&self, work: &Work, control: i32) {
+    unsafe fn prepare(&self, work: &Work, control: i32, program: glow::Program) {
         let gl = &self.gl;
-        let program = self.programs.draw;
         unsafe {
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.parts.buffer));
             gl.bind_vertex_array(Some(self.corners.0));
@@ -790,6 +844,7 @@ impl Hard {
                 .collect();
             self.numbers(program, "toon", &toon);
             self.numbers(program, "by_w", &[i32::from(work.mode & 2 != 0)]);
+            self.send_near(program);
             gl.enable(glow::DEPTH_TEST);
             gl.enable(glow::STENCIL_TEST);
             // The one that covers most tells the alpha.
@@ -836,10 +891,9 @@ impl Hard {
         }
     }
 
-    unsafe fn finish(&self, work: &Work, out: &mut [Pixel]) {
+    unsafe fn finish_picture(&self, work: &Work) {
         let (gl, io, program) = (&self.gl, work.io, self.programs.finish);
         let (w, h) = (WIDTH * self.scale, HEIGHT * self.scale);
-        assert_eq!(out.len(), w * h);
         let [r, g, b] = color(half(io, 0x358));
         let density: Vec<i32> = io[0x360..0x380]
             .iter()
@@ -852,10 +906,9 @@ impl Hard {
             self.numbers(program, "tint", &[r, g, b, half(io, 0x35a) & 31]);
             self.numbers(program, "offset", &[half(io, 0x35c) & 0x7fff]);
             self.numbers(program, "density", &density);
+            self.send_near(program);
             self.behind(program, work);
             self.whole(&self.finished);
-            // SAFETY: `Pixel` is four bytes, and any will do.
-            let out = std::slice::from_raw_parts_mut(out.as_mut_ptr().cast(), w * h * 4);
             gl.read_pixels(
                 0,
                 0,
@@ -863,14 +916,16 @@ impl Hard {
                 h as i32,
                 glow::RGBA,
                 glow::UNSIGNED_BYTE,
-                PixelPackData::Slice(Some(out)),
+                PixelPackData::BufferOffset(0),
             );
+            // Or it may not begin.
+            gl.flush();
         }
     }
 }
 
 impl Renderer for Hard {
-    fn draw(&mut self, work: &Work, out: &mut [Pixel]) {
+    fn start(&mut self, work: &Work) {
         // SAFETY: as in `new`.
         unsafe {
             self.send(work);
@@ -879,14 +934,46 @@ impl Renderer for Hard {
                 .bind_framebuffer(glow::FRAMEBUFFER, Some(self.parts.buffer));
             self.clear(work);
             self.batches(work);
-            self.finish(work, out);
+            self.finish_picture(work);
         }
+    }
+
+    fn finish(&mut self, out: &mut [Pixel]) {
+        assert_eq!(out.len(), WIDTH * HEIGHT * self.scale * self.scale);
+        let (gl, size) = (&self.gl, size_of_val(out));
+        // SAFETY: as in `new`. The buffer has this size, and `Pixel` is four
+        // bytes, of which any will do.
+        unsafe {
+            let from =
+                gl.map_buffer_range(glow::PIXEL_PACK_BUFFER, 0, size as i32, glow::MAP_READ_BIT);
+            // It is null if the chip was lost: then the last picture stays.
+            if !from.is_null() {
+                std::ptr::copy_nonoverlapping(from, out.as_mut_ptr().cast(), size);
+                gl.unmap_buffer(glow::PIXEL_PACK_BUFFER);
+            }
+        }
+    }
+}
+
+/// The furthest w may be this many times the nearest for the chip to work out
+/// the depth. Steps far away are then about as fine as the console's.
+const RANGE: i32 = 1024;
+
+/// For [`Work`] that is sorted by w: a little less than the nearest w, in
+/// 2^24ths. 0 when the depth is z, or w and the program has to set it.
+fn near(work: &Work) -> f32 {
+    let all = || work.polygons.iter().flat_map(|p| &p.corners).map(|c| c.w);
+    match (all().min(), all().max()) {
+        (Some(near), Some(far)) if work.mode & 2 != 0 && near > 0 && far / near < RANGE => {
+            near as f32 * 0.999 / 16_777_216.0
+        }
+        _ => 0.0,
     }
 }
 
 /// Cut a polygon up. One without an inside becomes lines a pixel wide, and so
 /// does the outline of a wire frame.
-fn triangles(p: &Polygon, out: &mut Vec<Vertex>) {
+fn triangles(p: &Polygon, near: f32, out: &mut Vec<Vertex>) {
     let place = |c: &Corner| c.fine.map(|v| v as f32 / 16.0);
     let vertex = |c: &Corner, [x, y]: [f32; 2]| {
         let w = c.w as f32;
@@ -895,7 +982,11 @@ fn triangles(p: &Polygon, out: &mut Vec<Vertex>) {
                 (x / (WIDTH / 2) as f32 - 1.0) * w,
                 // The first line is at the bottom, and read back first.
                 (y / (HEIGHT / 2) as f32 - 1.0) * w,
-                (c.z as f32 / 8_388_608.0 - 1.0) * w,
+                if near > 0.0 {
+                    w - near * 33_554_432.0
+                } else {
+                    (c.z as f32 / 8_388_608.0 - 1.0) * w
+                },
                 w,
             ],
             color: c.color.map(|v| v as f32),
@@ -999,6 +1090,10 @@ mod tests {
     /// The share of pixels, in thousandths, that the graphics chip draws
     /// otherwise than [`Raster`]. `None` when there is none.
     fn difference(control: u16, make: impl Fn(&mut Dice) -> Polygon) -> Option<usize> {
+        compared(control, 1, make)
+    }
+
+    fn compared(control: u16, mode: u32, make: impl Fn(&mut Dice) -> Polygon) -> Option<usize> {
         let mut fine = chip()?;
         let mut dice = Dice(1);
         let mut io: Vec<u8> = (0..0x400).map(|_| dice.roll(256) as u8).collect();
@@ -1014,7 +1109,7 @@ mod tests {
         raster.images.fill_with(|| dice.roll(256) as u8);
         raster.palettes.fill_with(|| dice.roll(256) as u8);
         let polygons: Vec<_> = (0..150).map(|_| make(&mut dice)).collect();
-        raster.draw(&io, &polygons, 1);
+        raster.draw(&io, &polygons, mode);
         let mut out = vec![Pixel::default(); WIDTH * HEIGHT];
         // Twice, as the second finds what the first left.
         for _ in 0..2 {
@@ -1023,7 +1118,7 @@ mod tests {
                 images: &raster.images,
                 palettes: &raster.palettes,
                 polygons: &polygons,
-                mode: 1,
+                mode,
             });
         }
         fine.reduce(&mut out);
@@ -1084,6 +1179,89 @@ mod tests {
                 let far = std::array::from_fn::<_, 3, _>(|i| a.color[i].abs_diff(b.color[i]));
                 assert!(far.iter().all(|&d| d <= most), "{a:?} {b:?}");
             }
+        }
+    }
+
+    /// Sorted by w: a range that the chip can work out, and one that it cannot.
+    #[test]
+    fn the_order_by_w_is_the_same() {
+        for (nearest, steps) in [(0x4000, 900), (0x40, 0x3_0000)] {
+            let make = |solid: bool| {
+                move |d: &mut Dice| {
+                    let attr = attr(d, solid, 0);
+                    let mut p = rectangle(d, attr, 0);
+                    let w = nearest * (1 + d.roll(steps) as i32);
+                    p.corners.iter_mut().for_each(|c| c.w = w);
+                    p
+                }
+            };
+            for (name, control, solid) in [
+                ("solid", 8, true),
+                ("blending", 8, false),
+                ("fog", 8 | 128, true),
+                ("outlines", 8 | 32, true),
+                ("rear picture", 8 | 128 | 0x4000, true),
+            ] {
+                let other = compared(control, 3, make(solid));
+                eprintln!("{nearest:#x}, {name}: {other:?}");
+                assert!(other.is_none_or(|n| n <= 10), "{name}: {other:?} of 1000");
+            }
+        }
+    }
+
+    /// A floor into the distance, and one a little further that asks for equal
+    /// depth. What is behind the background is not seen.
+    #[test]
+    fn a_surface_at_equal_depth_is_drawn_over_the_other() {
+        let Some(mut fine) = chip() else {
+            return;
+        };
+        let mut raster = Raster::default();
+        let mut io = vec![0; 0x400];
+        for (mode, far, behind) in [
+            (1, 0x40_0000, 0x7fff),
+            (3, 0x40_0000, 0x7fff),
+            (3, 0x7f_0000, 0x7fff),
+            (3, 0x7f_0000, 0x400_u16),
+        ] {
+            io[0x354..0x356].copy_from_slice(&behind.to_le_bytes());
+            let floor = |attr: u32, further: i32, color: [i32; 3]| {
+                let corner = |x: i32, y: i32, w: i32| Corner {
+                    x,
+                    y,
+                    fine: [x * 16, y * 16],
+                    z: 0x80_0000 - 0x1000_0000 / (w >> 8) + further,
+                    w: w + further,
+                    color,
+                    texture: [0; 2],
+                };
+                Polygon {
+                    attr: 31 << 16 | attr,
+                    texture: 0,
+                    palette: 0,
+                    corners: vec![
+                        corner(0, 0, far),
+                        corner(0, 192, 0x4000),
+                        corner(256, 192, 0x4000),
+                        corner(256, 0, far),
+                    ],
+                }
+            };
+            let polygons = [floor(0, 0, [63, 0, 0]), floor(1 << 14, 0x80, [0, 63, 0])];
+            raster.draw(&io, &polygons, mode);
+            fine.draw(&Work {
+                io: &io,
+                images: &raster.images,
+                palettes: &raster.palettes,
+                polygons: &polygons,
+                mode,
+            });
+            let mut out = vec![Pixel::default(); WIDTH * HEIGHT];
+            fine.reduce(&mut out);
+            let drawn = raster.pixels.iter().zip(&out);
+            let other = drawn.filter(|(a, b)| a.color != b.color).count();
+            // Up to two lines, where it is steep and where it is cut off.
+            assert!(other <= 2 * WIDTH, "{mode} {far:#x} {behind:#x}: {other}");
         }
     }
 

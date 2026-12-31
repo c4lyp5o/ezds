@@ -20,6 +20,14 @@ Mario Kart DS, Super Mario 64 DS and Phantom Hourglass.
   positions.
 - Shaders read textures and palettes straight from a copy of video memory, so
   nothing is decoded or cached. Only the rows that changed are sent.
+- The chip skips what is hidden only if it works out the depth itself. Many games
+  sort by w, and w is not straight across a surface, so the shader had to set
+  it. 1 - near / w has the same order and is straight. `near` in `hard.rs` picks
+  it when the furthest w is less than 1024 times the nearest: Super Mario 64 DS
+  has 52 times, Mario Kart DS 866. Beyond that, and for "equal depth", the
+  shader sets the depth.
+- The chip copies its picture to a buffer while the drawing thread goes on.
+  `Scene::settle_3d` waits for it when the first lines are drawn.
 - The stencil has the polygon number, a bit for translucent surfaces and one for
   shadows.
 - `ppu.rs` mixes the finer 3D with the 2D layers, dot by dot where it has to.
@@ -71,6 +79,20 @@ A frame lasts 16.7. Mario Kart DS at 4x spends about 6 ms on the chip, 3.5 on
 copying the picture back and 5.6 on mixing it with 2D. All three are on the
 drawing thread, one after the other. Mixing on several threads is the next thing
 to try.
+
+Mario 64 has compressed textures over almost three screens of solid polygons,
+so at 4x the chip needed 10 ms for them. Later, on the same computer, the mean
+of 400 frames as fast as they go, three runs:
+
+| Scene at 4x | Before | Chip works out the depth, copies by itself |
+| --- | --- | --- |
+| Super Mario 64 DS title | 16.9-17.0 | 12.6 |
+| Mario Kart DS | 12.1 | 10.3-10.4 |
+| New Super Mario Bros. | 6.7 | 6.2-6.3 |
+
+The copy is 0.4 ms of that. Reading textures two bytes at a time gave 0.25 ms
+in Mario 64. At 2x the copy alone changed nothing that could be measured. At most
+11 of 1.5 million dots differ from before.
 
 The software path became faster in passing: `Mixer::nearest` finds the two
 nearest layers for a whole line at once. Advance Wars went from 5.4 to 4.8 ms
