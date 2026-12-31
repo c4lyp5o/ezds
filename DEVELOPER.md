@@ -134,7 +134,8 @@ computer without OpenGL passes them over. To see whether they ran:
 cargo test --features window hard:: -- --nocapture
 ```
 
-If you see `skipped:`, nothing was tested. [Acceleration
+If you see `skipped:`, nothing was tested. Set `EZDS_NEED_GL=1` to make that a
+failure, as the CI does on Linux. [Acceleration
 notes](docs/notes/acceleration.md#testing) has how to run it on Windows and
 without a graphics driver.
 
@@ -291,8 +292,9 @@ and how to make the scenes again.
 ezds has had no release. Do these once, before the first:
 
 1. Make the repository on GitHub and push `master` and `development`.
-2. Copy `ci.yml` and `release.yml` from ezps's `.github/workflows` and change
-   the names. Set up Android signing with the four secrets named there.
+2. Set up Android signing with the four secrets named in
+   `.github/workflows/release.yml`. Without them each APK gets a key of its own,
+   and none installs over another.
 3. Add the CI badge to `README.md`, and take out the note that there is no
    release.
 
